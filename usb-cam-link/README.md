@@ -1,0 +1,390 @@
+# USB 摄像头 → ROS 2 → 浏览器实时画面
+
+**仓库地址**：https://github.com/zuige66/ros2-vision-stack.git
+
+**USB 摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble → WebSocket → 浏览器 canvas**
+
+面向 Ubuntu 22.04，开发在 WSL2，最终跑在树莓派上。
+不写内核模块，用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
+
+---
+
+## 一、先回答"USB 驱动"这件事
+
+老师说的"做一个 USB 的驱动，放到 Linux 内核上，让 Linux 读到摄像头数据"，
+在 Linux 上的实际落地分两层，本项目做的是**上层那一层**：
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ 内核态：uvcvideo.ko（Linux 自带，不用你写）               │
+│   USB 主机控制器收到 URB 中断 → 解析 UVC 协议（VS/VC）    │
+│   → 把等时传输的原始帧放进 vb2 缓冲区队列                 │
+│   → 注册字符设备 /dev/videoN，实现 V4L2 ioctl 接口        │
+└───────────────────────────┬──────────────────────────────┘
+                            │  ioctl(VIDIOC_*) + mmap + poll
+┌───────────────────────────▼──────────────────────────────┐
+│ 用户态：本项目的 usb_cam_link（这才是要写的代码）          │
+│   S_FMT 协商格式 → REQBUFS 申请缓冲 → mmap 映射           │
+│   → QBUF 入队 → STREAMON 开流 → DQBUF 取帧 → 编码 → 发布  │
+└──────────────────────────────────────────────────────────┘
+```
+
+判断依据：只要摄像头是 **UVC 免驱**（插上 `dmesg` 里能看到 `uvcvideo` 绑定），
+内核已经把它变成一个标准 V4L2 设备，**任何"自己写 USB 驱动"的工作都是重复造轮子**。
+真正的内核模块只有在设备走厂商私有协议（非 UVC）时才必要。
+
+如果你后面需要向老师演示"驱动确实在内核里"，最直接的证据不是代码，而是这几条命令：
+
+```bash
+lsusb                                   # 看到摄像头的 VID:PID
+sudo dmesg | grep -i uvcvideo           # 看到 uvcvideo 绑定 + 分辨率列表
+lsmod | grep uvcvideo                   # 看到模块已加载
+ls -l /dev/video*                       # 看到注册出来的字符设备
+v4l2-ctl --list-devices                 # 看到 driver name 与 bus info
+```
+
+## 二、架构
+
+```
+┌──────────── Windows ─────────────┐      ┌───────── WSL2 / Ubuntu 22.04 ─────────┐
+│ USB 摄像头  FHD C3 Camera        │      │                                      │
+│   VID 32E6 / PID 9221            │      │  /dev/video0                         │
+│        │ usbipd-win 转发          │      │      │ V4L2: ioctl + mmap + poll     │
+└────────┼─────────────────────────┘      │      ▼                               │
+         └────────── USB/IP ──────────────►│  usb_cam_node  [C++]                 │
+                                          │    原始帧 → JPEG（MJPG 则零重编码）  │
+                                          │    → /image_raw/compressed           │
+                                          │      QoS: BEST_EFFORT, KEEP_LAST(1)  │
+                                          │      ▼                               │
+                                          │  cam_viewer  [Python]                │
+                                          │    订阅 →（可选 YOLOv8）→ HTTP+WS    │
+                                          └──────┬───────────────────────────────┘
+                                                 │ ws://host:8000/ws
+                                                 ▼
+                                        浏览器 canvas 画图 + 矢量框
+```
+
+两个节点，一个话题：
+
+| 节点 | 语言 | 职责 | 不做的事 |
+|---|---|---|---|
+| `usb_cam_node` | C++ | V4L2 取流、JPEG 编码、发布 `CompressedImage` | 不解码、不推理、不做图像处理 |
+| `cam_viewer` | Python | 订阅、可选推理、HTTP + WebSocket 推流 | 不在回调里推理 |
+
+同一份 V4L2 代码还编出了一个体检工具 `cam_probe`，插上摄像头第一步就跑它。
+
+## 三、目录结构
+
+```
+usb-cam-link/
+├── ros2_ws/src/
+│   ├── usb_cam_link/                  [C++ / ament_cmake]
+│   │   ├── include/usb_cam_link/      v4l2_camera.hpp, v4l2_controls.hpp
+│   │   ├── src/
+│   │   │   ├── v4l2_camera.cpp        V4L2 八步：S_FMT/REQBUFS/mmap/QBUF/STREAMON/DQBUF
+│   │   │   ├── v4l2_controls.cpp      曝光/增益/亮度按固定顺序锁死 + 回读校验
+│   │   │   ├── cam_node.cpp           ROS 节点：取帧 → JPEG → 发布
+│   │   │   └── probe_main.cpp         体检工具（纯 C++，不依赖 ROS）
+│   │   ├── config/cam.yaml            全部参数，改完重启即可
+│   │   └── launch/cam.launch.py
+│   └── cam_viewer/                    [Python / ament_python]
+│       ├── cam_viewer/viewer_node.py  订阅 + 推理 worker + aiohttp 服务
+│       ├── cam_viewer/web/index.html  前端：canvas 画图 + 叠加框 + HUD
+│       ├── config/viewer.yaml
+│       └── launch/viewer.launch.py
+├── scripts/
+│   ├── pc/attach_camera.ps1           Windows 侧把摄像头直通进 WSL
+│   ├── wsl/
+│   │   ├── 00_install_ros_humble.sh   装 ROS 2 Humble + 依赖（含自动选源）
+│   │   ├── 01_sync_build.sh           同步源码到 WSL 家目录并编译
+│   │   ├── 02_run_cam.sh              起采集节点
+│   │   ├── 03_run_viewer.sh           起网页节点
+│   │   ├── 04_build_probe_only.sh     没装 ROS 时单独编体检工具
+│   │   ├── lib_mirror.sh              镜像实测与选源的公共函数（被 00/07 source）
+│   │   ├── 05_switch_apt_mirror.sh    历史工具：只换清华（已不推荐）
+│   │   ├── 06_fix_apt_proxy.sh        历史工具：只开 DIRECT（已并入 07）
+│   │   ├── 07_pick_apt_mirror.sh      实测七镜像挑能下 .deb 的源（403 时用它）
+│   │   ├── 08_diag_pipeline.sh        链路体检：真实 V4L2 吞吐 / ROS 侧是否通
+│   │   ├── 10_run_fake_cam.sh         起合成帧源（没摄像头/坏帧时验链路）
+│   │   └── 99_check_env.sh            环境自检
+│   ├── tests/
+│   │   ├── ws_check.py                网页协议校验：HTTP/握手/帧格式/JPEG/节奏
+│   │   └── fake_cam.py                合成帧源：棋盘格+帧号+色带，替代摄像头
+│   ├── pi/
+│   │   ├── build.sh                   树莓派上编译
+│   │   ├── start_cam.sh               前台手动跑（调试）
+│   │   ├── install_service.sh         装成开机自启（用户级 systemd + linger）
+│   │   ├── vision-cam.service.in      服务模板
+│   │   └── cam_ctl.sh                 status/start/stop/restart/log/dev
+│   └── fetch_model.sh                 下载 yolov8n.pt
+└── docs/
+    ├── 设计说明.md                    每个技术取舍的依据（含 V4L2 细节）
+    └── 环境配置清单.md                 版本清单、WSL 与树莓派的差异
+```
+
+## 四、快速开始（WSL2）
+
+前提：Windows 11 + WSL2 + **Ubuntu-22.04** 发行版 + 插着 USB 摄像头。
+
+### 第 0 步：装 usbipd-win（只一次）
+
+WSL2 是虚拟机，看不到 Windows 的 USB 设备，需要把设备"借"过去。
+
+```powershell
+cd D:\Workplace\robot\usb-cam-link
+powershell -ExecutionPolicy Bypass -File .\scripts\pc\install_usbipd.ps1
+```
+
+> **winget 用不了怎么办**：如果 `winget install` 报
+> `InternetOpenUrl() failed 0x80072f7d`，那是本机 schannel 访问 GitHub
+> release 资源域名的问题，与权限无关。上面的脚本会直接用 MSI 安装
+> （内置 `usbipd-win_5.3.0_x64.msi`，没有就从 gh-proxy 镜像下），
+> 只弹一次 UAC。装完**重开一个终端**让 PATH 刷新。
+
+装好后：
+
+```powershell
+.\scripts\pc\attach_camera.ps1 -List          # 先看设备列表，确认 VID:PID
+.\scripts\pc\attach_camera.ps1                # 默认直通 32e6:9221
+```
+
+`bind` 那一步需要管理员权限（脚本会打印现成命令，复制到管理员窗口跑一次即可），
+`attach` 每次插拔或重启 WSL 后都要重做。
+
+> 本机 `usbipd` 会提示 `Unknown USB filter 'hrdevmon'`：这是第三方安全软件的
+> USB 设备管控驱动，普通 `bind` 会被挡住，**必须加 `--force`**。
+> 如果 `--force` 之后 `attach` 成功但 WSL 里仍没有 `/dev/video*`，
+> 临时退出该安全软件（或关掉它的 USB 管控）再试一次。
+
+### 第 1 步：装环境（只一次）
+
+```bash
+# 在 WSL 的 Ubuntu 22.04 里
+cd /mnt/d/Workplace/robot/usb-cam-link
+
+# 装 ROS 2 Humble + 依赖。auto 会实测各镜像"真实 .deb 能否下载"再选源，
+# 系统源和 ROS 源一起换好（清华索引 200 但 .deb 403，会被自动跳过）
+bash scripts/wsl/00_install_ros_humble.sh
+
+# 装不动时先诊断，别瞎换源：
+bash scripts/wsl/07_pick_apt_mirror.sh --dry-run   # 只探测，不动系统文件
+bash scripts/wsl/07_pick_apt_mirror.sh             # 挑一个能用的源写进去并复验
+```
+
+> 想强制指定源：`--mirror ustc|aliyun|huawei|tencent|nju|official|tuna`。
+> 签名密钥也有三路回退（GitHub raw → gh-proxy → keyserver）。
+
+> `05_switch_apt_mirror.sh`（换清华）和 `06_fix_apt_proxy.sh`（给镜像开 DIRECT）
+> 是排查过程中留下的工具，现在**不再需要先跑**——`00` 和 `07` 已经合了这两件事。
+> 清华源在本机 IP 段被 WAF 风控，`.deb` 一律 403，别再用它。
+
+装完让 video 组生效并导入环境：
+
+```bash
+newgrp video                                    # 当前终端立刻生效，不用重启 WSL
+echo 'source /opt/ros/humble/setup.bash' >> ~/.bashrc
+source ~/.bashrc
+```
+
+### 第 2 步：确认摄像头真的可用
+
+```bash
+bash scripts/wsl/04_build_probe_only.sh
+~/cam_probe
+```
+
+要看到三样东西：
+
+1. 能力行里有 `视频采集`（只有 `流式IO` 的是 metadata 节点，打不出一帧）
+2. 格式表里有 `MJPG` 或 `YUYV`，并记下你要的分辨率对应的**帧率**
+3. 控件表里有 `Exposure Time, Absolute`、`Gain`、`Power Line Frequency`
+   （这三项是 `cam.yaml` 要写的，缺了就是模组不支持，得改配置而不是硬写）
+
+控件表里的名字是**内核显示名**（带逗号和空格），不是 `exposure_absolute` 这种符号名。
+`cam_probe --set` 两种都认。
+
+顺手可以直接验一下控件能不能写、写完实际生效多少（会回读）：
+
+```bash
+~/cam_probe /dev/video0 --set power_line_frequency=1   # 50Hz 去频闪
+~/cam_probe /dev/video0 --set exposure_absolute=250    # 25ms，30fps 够用
+```
+
+哪一项不对，先解决它再往下走（排障表见第六节）。
+
+### 第 3 步：编译
+
+```bash
+bash scripts/wsl/01_sync_build.sh
+```
+
+源码在 `D:\Workplace\robot\usb-cam-link`，编译在 `~/usb-cam-link`。
+**不在 `/mnt/d` 下直接编译**：跨文件系统的 9p 挂载对 inode 和权限支持不全，慢且容易出怪问题。
+
+### 第 4 步：跑起来
+
+两个终端：
+
+```bash
+# 终端 A
+bash ~/usb-cam-link/scripts/wsl/02_run_cam.sh
+
+# 终端 B
+bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh
+```
+
+浏览器打开 <http://localhost:8000>。
+
+### 第 5 步：先分段验，再判断是谁的问题
+
+页面没画面时，"哪儿断了"有四种情况，外观完全一样。别靠猜，分两段验：
+
+```bash
+# 终端 C：协议校验（不看浏览器、不依赖摄像头）
+python3 scripts/tests/ws_check.py
+```
+
+它按顺序验四层：HTTP 服务 → WebSocket 握手 → `[4B头长][JSON][JPEG]` 格式 →
+JPEG 完整性（`FFD8`/`FFD9`）与帧率。哪一层红，就是哪一层的问题。
+
+想彻底排除摄像头，把采集端换成合成源（不需要先编译工作空间）：
+
+```bash
+# 停掉 02_run_cam.sh，然后
+bash ~/usb-cam-link/scripts/wsl/10_run_fake_cam.sh
+```
+
+画面是棋盘格 + 帧号 + 移动竖条 + 底部色带，用途很直接：
+帧号跳号=丢帧，竖条一跳一大截=卡顿，色带左蓝右红=通道装反了。
+这一段全绿而真摄像头不行，问题就只在 V4L2 采集层，与网页/推流无关。
+
+> 合成源**不要和采集节点同时跑**：同一个话题两个发布者，画面会来回跳。
+
+想同时开检测：
+
+```bash
+bash scripts/fetch_model.sh          # 下 yolov8n.pt（约 6MB）
+pip3 install --user ultralytics      # 只用 CPU 也够
+bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh -p model:=$HOME/yolov8n.pt
+```
+
+不装 ultralytics 也完全能跑，只是不画框——检测是可选降级模块。
+
+## 五、树莓派部署
+
+同一套源码，换到 Pi 上只差编译和自启。
+
+```bash
+# 在 Pi 上（Ubuntu 22.04 arm64，ROS 2 Humble）
+git clone <你的仓库> ~/usb-cam-link
+bash ~/usb-cam-link/scripts/wsl/00_install_ros_humble.sh   # 同一个脚本，arm64 也能跑
+bash ~/usb-cam-link/scripts/pi/build.sh
+
+~/usb-cam-link/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe   # 先体检
+bash ~/usb-cam-link/scripts/pi/start_cam.sh                              # 前台试跑
+bash ~/usb-cam-link/scripts/pi/install_service.sh                        # 满意了再装自启
+```
+
+日常：
+
+```bash
+bash scripts/pi/cam_ctl.sh status      # 服务状态 + 设备节点 + 话题频率
+bash scripts/pi/cam_ctl.sh log         # 实时日志
+bash scripts/pi/cam_ctl.sh dev         # 设备体检
+```
+
+树莓派只采集、不推理：Pi 4 跑 YOLOv8n 只有 2~3 fps，Pi 5 也就 5~8 fps，
+推理由浏览器所在的那台机器承担（`cam_viewer` 可以和采集同机，也可以异机）。
+
+## 六、参数
+
+改 `ros2_ws/src/usb_cam_link/config/cam.yaml` 后重启节点即可，不用重新编译。
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `device` | `/dev/video0` | 采集节点，用 `cam_probe` 确认不是 metadata 节点 |
+| `fourcc` | `MJPG` | 驱动直接给 JPEG，零重编码、CPU 几乎不占。本机实测 MJPG 全尺寸 30fps |
+| `width`/`height`/`fps` | 1280 / 720 / 30 | 本机 MJPG 实测支持 1080p30；YUYV 只有 640x480@30 |
+| `quality` | 80 | **只对 YUYV 转码有意义**，MJPG 直通时改它无效 |
+| `buffers` | 4 | **必须 > 1**，设 1 帧率砍半 |
+| `exposure` | 250 | 单位 100µs，250 = 25ms；30fps 的上限是 333 |
+| `gain`/`brightness` | 8 / 0 | 固定值，避免自动算法来回跳。偏暗先加 gain（0~63） |
+| `power_line_freq` | 1 | 去频闪：0=关 1=50Hz 2=60Hz。国内给 1 |
+| `lock_controls` | true | 关掉就交回自动曝光，暗光下会掉帧、亮度漂移 |
+
+> 上面这些默认值都来自 `cam_probe` 对 FHD C3 Camera 的实测，换一颗摄像头务必先跑一遍
+> `~/cam_probe` 再改——不同模组的帧率表和控件范围差别很大。
+
+`cam_viewer` 侧：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `model` | 空 | 空 = 纯预览；填路径才启用检测 |
+| `imgsz`/`conf`/`iou` | 640 / 0.4 / 0.7 | 推理输入与阈值 |
+| `classes_csv` | `""` | 只检指定类别，如 `"0"` 只看人；留空 = 80 类全检 |
+| `threads` | 4 | torch 线程数，按物理核给 |
+| `port`/`bind` | 8000 / `0.0.0.0` | 改成 `127.0.0.1` 就只允许本机访问 |
+
+## 七、排障
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| apt 装包每个 `.deb` 都 `403 Forbidden`，但 `apt update` 全部正常 | **镜像站 WAF 拦了你这个 IP 段**（清华实测：索引 200、`.deb` 403，拦截页写着"您所在的网段近期向本站发送过异常请求"）。索引是小文件能过，`pool/` 下的大文件被拦 | 换源，别修网络：`bash scripts/wsl/07_pick_apt_mirror.sh`。本机实测 **ustc / aliyun / huawei / tencent / nju / archive 全部可用**，只有清华不可用 |
+| `403 Forbidden [IP: 127.0.0.1 10808]`（IP 是本地回环） | WSL mirrored 网络把 Windows 系统代理（Clash/V2Ray）映射进来，`.deb` 请求先被本地代理接走 | 这一层已由 `07` 自动处理（写 `/etc/apt/apt.conf.d/99-mirror-direct` 逐主机 DIRECT）。注意区分：**IP 是 127.0.0.1 才是代理问题，是真实 IP 就是镜像站拦你** |
+| 装了 `ros-humble-*` 报 `Unable to locate package` | ROS 源写进去了但索引没更新，或 ROS 源站点挂了 | `sudo apt-get update` 看 `packages.ros.org`/镜像那一行；`00` 脚本会单独探 ROS 源 |
+| `setup.bash: line 8: AMENT_TRACE_SETUP_FILES: unbound variable` | ROS 的 `setup.bash` 里有未加保护的变量引用，在任何开了 `set -u` 的脚本里 source 它都会炸。不是你写错了 | 本项目所有脚本已在 `source` 前后加 `set +u` / `set -u`。自己写脚本时也要这么包一层 |
+| `newgrp video` 提示 `Password:` 然后 `Invalid password` | 你还没被加进 video 组（`usermod` 那步没执行到） | 先 `sudo usermod -aG video $USER`，再 `newgrp video`（此时不会再要密码） |
+| WSL 里没有 `/dev/video*` | USB 没直通 | `.\scripts\pc\attach_camera.ps1`，再看 `lsusb` |
+| `permission denied` | 不在 video 组 | `sudo usermod -aG video $USER` 后 `wsl --shutdown` 重进 |
+| 能打开但一帧不出 | 选到了 metadata 节点 | `cam_probe` 找带"视频采集"的那个，改 `device:` |
+| `Device or resource busy` | 被别的进程占着 | `systemctl --user stop usb-cam`，关掉 Cheese/浏览器占用 |
+| 帧率只有 10fps | 自动曝光拉长积分时间 | `lock_controls: true`，`exposure` 调小 |
+| 帧率只有 10fps（另一种） | 用了 MJPG 但模组上限就是 10 | 换 `fourcc: YUYV`，看 `cam_probe` 的帧率表 |
+| 画面延迟越跑越大 | 订阅端用了 RELIABLE 深队列 | 两端都必须是 `BEST_EFFORT + KEEP_LAST(1)` |
+| 浏览器一片空白，`/health` 里 `frames_in` 不涨 | 采集节点没出流 | 看终端 A 的日志，确认话题名一致 |
+| 页面显示「已连接，等待第一帧」 | WebSocket 通了但一帧没收到：要么订阅端没收到消息，要么 DDS 发现不到对端 | `bash scripts/wsl/08_diag_pipeline.sh --ros`，一次看清 `node list` / `topic hz` / `frames_in` |
+| 页面遮罩显示「画面已停止 · 已有 N 秒没收到新帧」 | 曾经有画面，现在断了（采集节点退出/设备掉了/链路卡死） | 看采集端终端；设备掉了就重做 `attach_camera.ps1` |
+| 不确定断在哪一层 | 浏览器只会说"等待第一帧"，HTTP / 握手 / 帧格式 / JPEG 四种问题长得一样 | `python3 scripts/tests/ws_check.py`，四层逐段打印，缺 EOI 就是采集端在发坏帧 |
+| 想确认「ROS 2 → 网页」本身没问题 | 摄像头可能才是问题源，但没法定 | 换成合成源：`bash scripts/wsl/10_run_fake_cam.sh`，画面是棋盘格+帧号，全绿说明链路没问题 |
+| 画面撕裂成彩条、下半部糊成色块 | **坏帧**：等时传输丢字节。WSL 走 usbip 时内核常**不置** `V4L2_BUF_FLAG_ERROR`，坏数据照样被当成好帧交上来（实测 5 帧坏 3 帧，`FF D9` 的 `FF` 都丢了） | 节点已加 SOI/EOI 结构校验，坏帧直接丢弃并计入 `坏帧 N`；`v4l2-ctl --stream-to` 直抓可确认责任方；根治只能上真实 USB 口 |
+| 日志报 `@30.0fps` 但统计只有 10fps 左右 | `@30.0fps` 是 `VIDIOC_G_PARM` 的**回读**，只代表驱动答应了；真实吞吐要数帧 | `bash scripts/wsl/08_diag_pipeline.sh`（先停采集节点），逐个格式掐秒表 |
+| 有画面但不画框 | 没装 ultralytics / 权重路径不对 | 看 `cam_viewer` 启动日志的 warn |
+| `_ARRAY_API not found`、`numpy` 报错 | numpy 被顶到 2.x | `pip3 install "numpy<2" --force-reinstall` |
+| `import cv2` 失败 | 混装了 apt 与 pip 两套 OpenCV | 只留 apt 的 `python3-opencv`，卸掉 pip 的 `opencv-python` |
+| `bind` 报权限错误 | 需要管理员 | 管理员 PowerShell 里跑一次 `usbipd bind --force --busid x-y` |
+| 出现 `Unknown USB filter 'hrdevmon' may be incompatible` | 第三方安全软件的 USB 设备管控驱动在拦 | `bind` 加 `--force`；attach 后 WSL 里仍看不到设备就临时退出该安全软件 |
+| `Unrecognized command or argument 'Ubuntu-22.04'` | usbipd **5.x** 的 `--wsl` 直接接发行版名；`--wsl --distribution X` 是 4.x 的写法 | 脚本已按版本自动换写法；手动命令：`usbipd attach --wsl Ubuntu-22.04 --busid 2-9` |
+| 跑 `.ps1` 中途报 `NativeCommandError` 直接退出 | PowerShell 5.1 在 `$ErrorActionPreference='Stop'` 下把外部命令的 stderr 当致命错误 | 仓库里的脚本已改成临时降级 EAP 再调外部命令；自己写脚本时别在 EAP=Stop 下用 `2>&1` 接 stderr |
+| 跑 `.ps1` 报"表达式或语句中包含意外的标记"、"字符串缺少终止符" | 文件存成了 UTF-8 无 BOM，PowerShell 5.1 按 GBK 解析中文，字节把引号吃掉了 | 用编辑器另存为 **UTF-8 with BOM**；本仓库的 `.ps1` 都带 BOM，改完别丢 |
+| 重启后又要 attach | USB/IP 是会话级 | 正常现象，重跑 `attach_camera.ps1`（可做成开机任务） |
+
+## 八、已知限制
+
+- **UVC 免驱摄像头**才能用这条路。非 UVC 设备要写内核模块，不在本项目范围。
+- **同一时刻只能一个进程占用**摄像头，自启服务和手动脚本会打架。
+- **单路视频流**。多摄像头要复制节点实例、改话题名与端口，目前没做多实例隔离。
+- **端到端延迟需要两端对时**才有意义（`header.stamp` 是采集端时钟）。
+  WSL 与树莓派之间可装 `chrony`；同机自测时该值即真实链路延迟。
+- **不做 H.264**。用 JPEG 换的是零插件、零解码延迟，代价是带宽
+  （720p30 MJPG 实测约 2~5 Mbps，浏览器 canvas 直接解，不需要任何播放器）。
+- **合成源不是摄像头的替代品**。`scripts/tests/fake_cam.py` 完全不经过 V4L2，
+  它跑得通只能证明「ROS 2 → 推流 → 前端」没问题，**不能**证明采集层没问题。
+  它的定位是"隔离变量"和"演示兜底"，不是绕过硬件。
+
+## 九、文档
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/设计说明.md`](docs/设计说明.md) | V4L2 八步细节、每条取舍的实测依据、与参考项目的差异 |
+| [`docs/环境配置清单.md`](docs/环境配置清单.md) | 版本清单、WSL 与树莓派的配置差异、启动命令 |
+| [`docs/验收记录.md`](docs/验收记录.md) | 每条怎么验、看到什么算过；含不通过项与复现命令 |
+
+## 十、参考
+
+架构与多条实测结论来自 [ros2-yolo-vision-link](https://github.com/FFFantasy11/ros2-yolo-vision-link)（Ubuntu 24.04 / ROS 2 Jazzy / 树莓派 5）。
+本项目按 Ubuntu 22.04 + ROS 2 Humble + WSL2 重做，采集层由 OpenCV `VideoCapture`
+换成自己实现的 V4L2 ioctl/mmap，并补了设备体检工具与 WSL USB 直通流程。
+
+## License
+
+MIT

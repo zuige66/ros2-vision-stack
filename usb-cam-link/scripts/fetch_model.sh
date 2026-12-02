@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# 下载 YOLOv8n 权重到 ~/yolov8n.pt（约 6MB）。
+# 纯预览不需要权重，只有要检测框时才跑这个。
+#
+#   bash scripts/fetch_model.sh
+#   bash scripts/fetch_model.sh /path/to/model.pt
+set -o pipefail
+
+DEST="${1:-$HOME/yolov8n.pt}"
+
+if [ -f "$DEST" ]; then
+    echo "已存在：$DEST（$(du -h "$DEST" | cut -f1)），跳过"
+    exit 0
+fi
+
+# 仓库不放二进制；直连 GitHub 慢的时候自动走镜像
+URLS=(
+    "https://ghproxy.net/https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
+    "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
+)
+
+for u in "${URLS[@]}"; do
+    echo "下载：$u"
+    if curl -fL --connect-timeout 10 --max-time 180 -o "$DEST.part" "$u"; then
+        size=$(stat -c %s "$DEST.part" 2> /dev/null || echo 0)
+        # .pt 是 zip 容器：开头必须是 PK，且大小不该明显偏小
+        if [ "$size" -gt 5000000 ] && [ "$(head -c 2 "$DEST.part")" = "PK" ]; then
+            mv "$DEST.part" "$DEST"
+            echo "完成：$DEST（$(du -h "$DEST" | cut -f1)）"
+            echo
+            echo "启用检测：bash scripts/wsl/03_run_viewer.sh -p model:=$DEST"
+            exit 0
+        fi
+        echo "  文件不完整（${size} 字节），换下一个源"
+    else
+        echo "  失败，换下一个源"
+    fi
+    rm -f "$DEST.part"
+done
+
+cat <<EOF
+全部源都失败。可以手动下载后放到 $DEST：
+    https://github.com/ultralytics/assets/releases
+
+另外检测还依赖 ultralytics + torch，二选一：
+    # 系统 Python 直接装（简单，但会把 numpy 一起升级，注意别顶到 2.x）
+    pip3 install --user ultralytics
+    # 或者装 apt 的推理栈（22.04 上更稳）
+    sudo apt install -y python3-torch python3-torchvision
+    pip3 install --user --no-deps ultralytics
+EOF
+exit 1

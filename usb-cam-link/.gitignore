@@ -1,0 +1,12 @@
+build/
+install/
+log/
+__pycache__/
+*.pyc
+*.pt
+*.part
+*.msi
+.vscode/
+.idea/
+# 09_dump_frame.py 抓下来的调试帧
+_frames/

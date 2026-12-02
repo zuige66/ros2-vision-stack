@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USB 摄像头 · 实时画面</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #12161c;
+    --line: #222a34;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #3fb950;
+    --warn: #d29922;
+    --bad: #f85149;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .app {
+    height: 100%;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #10141a, #0a0c10);
+    flex-wrap: wrap;
+  }
+
+  .brand { display: flex; align-items: center; gap: 10px; }
+
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--bad);
+    box-shadow: 0 0 0 0 rgba(248, 81, 73, .6);
+    transition: background .2s;
+  }
+  .dot.on {
+    background: var(--accent);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 rgba(63, 185, 80, .55); }
+    70%  { box-shadow: 0 0 0 7px rgba(63, 185, 80, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0); }
+  }
+
+  .brand h1 {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+
+  .brand span.sub {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stats { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .chip {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .chip b {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  }
+  .chip.warn b { color: var(--warn); }
+  .chip.off { opacity: .45; }
+
+  main {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    min-height: 0;
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #141a22 0%, transparent 70%),
+      var(--bg);
+  }
+
+  #view {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .55);
+    background: #000;
+    cursor: zoom-in;
+  }
+  #view:fullscreen { border-radius: 0; border: 0; cursor: zoom-out; }
+
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    pointer-events: none;
+    color: var(--muted);
+    font-size: 13px;
+    transition: opacity .25s;
+  }
+  .overlay.hide { opacity: 0; }
+  .overlay .big { font-size: 15px; color: var(--text); }
+
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 20px;
+    border-top: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+  footer kbd {
+    padding: 1px 5px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #161b22;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 10px;
+    color: var(--text);
+  }
+
+  @media (max-width: 720px) {
+    .brand span.sub { display: none; }
+    header { padding: 10px 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <span class="dot" id="dot"></span>
+      <h1>USB 摄像头 · 实时画面</h1>
+      <span class="sub" id="res">--</span>
+    </div>
+    <div class="stats">
+      <div class="chip"><label>渲染</label><b id="s-fps">--</b>fps</div>
+      <div class="chip" id="c-infer"><label>推理</label><b id="s-infer">--</b>ms</div>
+      <div class="chip"><label>端到端</label><b id="s-lat">--</b>ms</div>
+      <div class="chip" id="c-obj"><label>目标</label><b id="s-obj">--</b></div>
+      <div class="chip" id="c-drop"><label>丢帧</label><b id="s-drop">0</b></div>
+    </div>
+  </header>
+
+  <main>
+    <canvas id="view" width="960" height="540"></canvas>
+    <div class="overlay" id="overlay">
+      <div class="big">等待摄像头画面</div>
+      <div id="ov-sub">正在连接采集节点…</div>
+    </div>
+  </main>
+
+  <footer>
+    <span id="hint">点击画面可全屏 · <kbd>F</kbd> 全屏 · <kbd>B</kbd> 显示/隐藏检测框</span>
+    <span id="proto">协议：[4B头长度][JSON][JPEG]</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('view');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const overlay = document.getElementById('overlay');
+  const ovBig = overlay.querySelector('.big');
+  const ovSub = document.getElementById('ov-sub');
+  const dot = document.getElementById('dot');
+
+  const el = {
+    fps: document.getElementById('s-fps'),
+    infer: document.getElementById('s-infer'),
+    lat: document.getElementById('s-lat'),
+    obj: document.getElementById('s-obj'),
+    drop: document.getElementById('s-drop'),
+    res: document.getElementById('res'),
+    cInfer: document.getElementById('c-infer'),
+    cObj: document.getElementById('c-obj'),
+  };
+
+  let ws = null;
+  let retry = 600;
+  let decoding = false;
+  let dropped = 0;
+  let showBoxes = true;
+  let lastW = 0, lastH = 0;
+  let drawn = [];          // 最近一秒内绘制完成的时刻
+  let lastFrameAt = 0;     // 上一帧绘制成功的时刻，用于判"画面停了"
+
+  // 每个类别一个稳定颜色：同一个 id 每次刷新都是同一个色，便于肉眼跟踪
+  function colorOf(cls) {
+    const hue = (cls * 47 + 15) % 360;
+    return `hsl(${hue} 88% 62%)`;
+  }
+
+  function setConnected(on, message) {
+    dot.classList.toggle('on', on);
+    if (!on && message) ovSub.textContent = message;
+  }
+
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    ws = new WebSocket(proto + location.host + '/ws');
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+      retry = 600;
+      setConnected(true);
+      ovSub.textContent = '已连接，等待第一帧…';
+    };
+
+    ws.onclose = () => {
+      setConnected(false, '连接断开，正在重连…');
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 1.6, 3000);
+    };
+
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
+
+    ws.onmessage = (ev) => onFrame(ev.data);
+  }
+
+  async function onFrame(buffer) {
+    // 上一帧还在解码就直接丢——视频流里旧帧没有价值，堆着只会涨延迟
+    if (decoding) { dropped++; el.drop.textContent = dropped; return; }
+    decoding = true;
+    try {
+      const view = new DataView(buffer);
+      const hlen = view.getUint32(0, true);
+      const header = JSON.parse(
+        new TextDecoder().decode(new Uint8Array(buffer, 4, hlen)));
+      const jpeg = new Uint8Array(buffer, 4 + hlen);
+
+      const bitmap = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
+
+      if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+      }
+
+      // 画图用原分辨率，框的坐标也是原图坐标系，两者天然对齐
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+
+      lastW = header.w || canvas.width;
+      lastH = header.h || canvas.height;
+
+      if (showBoxes && header.dets && header.dets.length) {
+        drawBoxes(header.dets, lastW, lastH);
+      }
+
+      updateStats(header);
+      lastFrameAt = performance.now();
+      ovBig.textContent = '等待摄像头画面';
+      overlay.classList.add('hide');
+    } catch (err) {
+      ovSub.textContent = '解码失败：' + err.message;
+    } finally {
+      decoding = false;
+    }
+  }
+
+  function drawBoxes(dets, w, h) {
+    const sx = canvas.width / (w || canvas.width);
+    const sy = canvas.height / (h || canvas.height);
+    const lw = Math.max(2, canvas.width * 0.0035);
+    const fs = Math.max(11, Math.round(canvas.width * 0.017));
+    const pad = Math.round(fs * 0.35);
+
+    ctx.lineWidth = lw;
+    ctx.font = `600 ${fs}px ui-monospace, Consolas, monospace`;
+    ctx.textBaseline = 'top';
+
+    for (const d of dets) {
+      const x = d.x1 * sx, y = d.y1 * sy;
+      const bw = (d.x2 - d.x1) * sx, bh = (d.y2 - d.y1) * sy;
+      const color = colorOf(d.cls);
+
+      ctx.strokeStyle = color;
+      ctx.strokeRect(x, y, bw, bh);
+
+      const label = `${d.name} ${(d.conf * 100).toFixed(0)}%`;
+      const tw = ctx.measureText(label).width;
+      const th = fs + pad * 2;
+      const ly = y - th < 0 ? y : y - th;
+
+      ctx.fillStyle = color;
+      ctx.fillRect(x, ly, tw + pad * 2, th);
+      ctx.fillStyle = '#0a0c10';   // 亮色块上用深字，保证可读
+      ctx.fillText(label, x + pad, ly + pad);
+    }
+  }
+
+  // 分类统计单独算：以前是在 drawBoxes 里写进 #s-obj，随后 updateStats 又用
+  // header.n 覆盖掉，于是"人×2 车×1"永远显示成一个纯数字。按 B 隐藏框时
+  // drawBoxes 根本不跑，统计也就不会更新——所以必须和绘制解耦。
+  function summarizeDets(dets) {
+    if (!dets || !dets.length) return '0';
+    const count = new Map();
+    for (const d of dets) count.set(d.name, (count.get(d.name) || 0) + 1);
+    return [...count.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k}×${v}`)
+      .join(' ');
+  }
+
+  function updateStats(header) {
+    drawn.push(performance.now());
+    while (drawn.length && performance.now() - drawn[0] > 1000) drawn.shift();
+    el.fps.textContent = drawn.length.toFixed(0);
+
+    el.infer.textContent = header.det ? header.infer_ms.toFixed(1) : '--';
+    el.cInfer.classList.toggle('off', !header.det);
+
+    // lat_ms <= 0 表示采集端没给时间戳（t=0），那时算出来的延迟没有意义
+    el.lat.textContent = header.lat_ms > 0 ? header.lat_ms.toFixed(1) : '--';
+    el.obj.textContent = header.det ? summarizeDets(header.dets) : '--';
+    el.cObj.classList.toggle('off', !header.det);
+
+    el.res.textContent = `${lastW}x${lastH}`;
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      canvas.requestFullscreen && canvas.requestFullscreen();
+    } else {
+      document.exitFullscreen();
+    }
+  }
+
+  canvas.addEventListener('click', toggleFullscreen);
+
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === 'f') toggleFullscreen();
+    if (k === 'b') showBoxes = !showBoxes;
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { drawn = []; dropped = 0; el.drop.textContent = 0; }
+  });
+
+  // 断流看门狗：遮罩只在 onFrame 成功时隐藏，一旦采集中断/掉线，画面会
+  // 冻在最后一帧却什么都不提示——最容易让人以为"程序还在跑"。
+  // 2 秒没新帧就把遮罩放回来，并写明断了多久。
+  setInterval(() => {
+    if (!lastFrameAt) return;
+    // 连接断着的时候由 onclose 的提示负责，别在这里覆盖它
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const idle = performance.now() - lastFrameAt;
+    if (idle > 2000) {
+      ovBig.textContent = '画面已停止';
+      ovSub.textContent = `已有 ${(idle / 1000).toFixed(0)} 秒没收到新帧 · 看采集端终端日志`;
+      overlay.classList.remove('hide');
+    }
+  }, 500);
+
+  setConnected(false, '正在连接采集节点…');
+  connect();
+})();
+</script>
+</body>
+</html>

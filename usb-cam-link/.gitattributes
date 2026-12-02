@@ -1,0 +1,10 @@
+# 注意：.ps1 必须保留 UTF-8 BOM。Windows PowerShell 5.1 见到 BOM 才按 UTF-8 解析，
+# 否则按 GBK 读中文字节会吞掉引号，报"字符串缺少终止符"。git 不会改 BOM，但编辑器可能。
+* text=auto
+*.sh            text eol=lf
+*.py            text eol=lf
+*.xml           text eol=lf
+*.yaml          text eol=lf
+*.service.in    text eol=lf
+*.ps1           text eol=crlf
+*.md            text eol=lf

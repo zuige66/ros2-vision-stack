@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>cam_viewer</name>
+  <version>0.1.0</version>
+  <description>
+    订阅 sensor_msgs/CompressedImage，通过 HTTP + WebSocket 推到浏览器 canvas；
+    YOLO 检测可选，没有模型时退化为纯预览。
+  </description>
+  <maintainer email="lirui@example.com">lirui</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>python3-aiohttp</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

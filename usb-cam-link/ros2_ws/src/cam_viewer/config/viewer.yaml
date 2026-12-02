@@ -1,0 +1,29 @@
+# cam_viewer 节点参数
+cam_viewer:
+  ros__parameters:
+    # 订阅的话题，必须和 usb_cam 的 topic 一致
+    topic: "/image_raw/compressed"
+
+    # 检测权重。留空 = 纯预览（不画框，CPU 几乎不占）。
+    # 设成 ~/yolov8n.pt 之类才会启用；文件不存在或没装 ultralytics 都会
+    # 自动退化为纯预览，不会让节点起不来。
+    model: ""
+
+    # 推理输入尺寸。640 是 YOLOv8 的默认值，树莓派上不要调大。
+    imgsz: 640
+
+    # 置信度与 NMS 阈值
+    conf: 0.4
+    iou: 0.7
+
+    # 只检某些类别：逗号分隔的类别 id，例如 "0" 只看人、"0,2,3" 看人/车/摩托。
+    # 留空 = 80 类全检。这里刻意用字符串而不是数组，
+    # 因为 YAML 里的 classes: [] 是"元素类型未知的空数组"，ROS 2 参数无法推断类型。
+    classes_csv: ""
+
+    # torch 线程数，按物理核给。树莓派 4B/5 给 4，x86 给到物理核数。
+    threads: 4
+
+    # 网页服务。bind 改成 127.0.0.1 就只允许本机访问。
+    port: 8000
+    bind: "0.0.0.0"

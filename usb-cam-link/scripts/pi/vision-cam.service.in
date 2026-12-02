@@ -1,0 +1,29 @@
+[Unit]
+# 树莓派端采集节点（用户级 systemd 服务）
+# @PROJECT@ / @HOME@ 由 scripts/pi/install_service.sh 在安装时替换
+Description=usb_cam - USB 摄像头 V4L2 采集节点
+Documentation=file://@PROJECT@/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT@/ros2_ws
+Environment=ROS_DOMAIN_ID=0
+
+# 用 bash 载入 ROS 环境，但一定要 exec：让 usb_cam_node 成为主进程。
+# 如果写成 "source ... && usb_cam_node"，systemd 停服务时杀掉的是 bash，
+# 节点会变成孤儿进程继续占用 /dev/video0，下次启动就报 Device or resource busy。
+ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && source @PROJECT@/ros2_ws/install/setup.bash && exec @PROJECT@/ros2_ws/install/usb_cam_link/lib/usb_cam_link/usb_cam_node --ros-args --params-file @PROJECT@/ros2_ws/install/usb_cam_link/share/usb_cam_link/config/cam.yaml'
+
+# 摄像头偶尔枚举慢或 USB 掉线，失败就重连；60 秒内超过 5 次则停手，避免刷爆日志
+Restart=always
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

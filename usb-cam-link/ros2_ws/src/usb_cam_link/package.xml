@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>usb_cam_link</name>
+  <version>0.1.0</version>
+  <description>
+    USB(UVC) 摄像头 V4L2 用户态采集节点：原始帧 -> JPEG -> sensor_msgs/CompressedImage。
+    附带 cam_probe 设备体检工具（纯 C++，不依赖 ROS）。
+  </description>
+  <maintainer email="lirui@example.com">lirui</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>libopencv-dev</depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
