@@ -45,6 +45,8 @@ cat <<EOF
 另外检测还依赖 ultralytics + torch，二选一：
     # 系统 Python 直接装（简单，但会把 numpy 一起升级，注意别顶到 2.x）
     pip3 install --user ultralytics
+    # Ubuntu 24.04 起 pip 有 PEP 668 拦截，要加：
+    pip3 install --user --break-system-packages "numpy<2" ultralytics
     # 或者装 apt 的推理栈（22.04 上更稳）
     sudo apt install -y python3-torch python3-torchvision
     pip3 install --user --no-deps ultralytics

@@ -44,9 +44,18 @@ if [ "${FREE_MB:-0}" -lt 3000 ]; then
     [ "$ans" = "y" ] || exit 1
 fi
 
+# Ubuntu 24.04 起 pip 受 PEP 668 保护，直接装会报
+# "error: externally-managed-environment"。--user 本来就只写 ~/.local，
+# 加 --break-system-packages 只是解除这个拦截，不会动 /usr 里的包。
+PIP_FLAGS=(--user)
+if /usr/bin/python3 -c 'import os, sysconfig; p = sysconfig.get_path("stdlib"); sys.exit(0 if os.path.exists(os.path.join(p, "EXTERNALLY-MANAGED")) else 1)'; then
+    PIP_FLAGS+=(--break-system-packages)
+    echo "检测到 PEP 668（Ubuntu 24.04+），pip 加 --break-system-packages（仍只装到 ~/.local）"
+fi
+
 echo "==> 安装 numpy<2 + ultralytics（装到 ~/.local，不用 sudo）"
 # 显式用 /usr/bin/python3：PATH 里可能有个别的 3.13，装错解释器等于没装
-/usr/bin/python3 -m pip install --user --upgrade "${PIP_INDEX[@]}" "numpy<2" ultralytics
+/usr/bin/python3 -m pip install "${PIP_FLAGS[@]}" --upgrade "${PIP_INDEX[@]}" "numpy<2" ultralytics
 
 echo
 echo "==> 校验导入"
