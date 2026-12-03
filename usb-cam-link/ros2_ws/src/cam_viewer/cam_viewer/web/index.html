@@ -77,7 +77,12 @@
     font-family: ui-monospace, "SF Mono", Consolas, monospace;
   }
 
-  .stats { display: flex; gap: 6px; flex-wrap: wrap; }
+  .stats {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 
   .chip {
     display: flex;
@@ -97,10 +102,33 @@
     color: var(--text);
     font-variant-numeric: tabular-nums;
     font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    /* 每个数字位给固定宽度并右对齐：数值在 "--" / "9" / "1234.5" 之间变化时
+       宽度不变，右边的所有 chip 就不会被推着左右跳。tabular-nums 只保证
+       单个数字等宽，管不了位数变化，所以必须显式占位。 */
+    display: inline-block;
+    text-align: right;
   }
-  .chip.warn b { color: var(--warn); }
-  .chip.good b { color: var(--accent); }
-  .chip.bad  b { color: var(--bad); }
+  .chip i {
+    font-style: normal;
+    font-size: 10px;
+    color: var(--muted);
+    display: inline-block;
+  }
+  /* 宽度按"这个值最大能多长"给：帧率 3 位、延迟 6 位（9999.9）、
+     码率 5 位（99.99）、帧大小 6 位（1024.5）。给足之后数值怎么跳都不变宽。 */
+  #s-fps    { min-width: 3ch; }
+  #s-lat    { min-width: 6ch; }
+  #s-rate   { min-width: 5ch; }
+  #s-size   { min-width: 6ch; }
+  #s-infer  { min-width: 5ch; }
+  #s-sharp  { min-width: 5ch; }
+  #s-obj    { min-width: 4ch; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
+  #s-drop   { min-width: 5ch; }
+  #s-verdict { min-width: 4ch; }   /* 两个汉字 = 4ch，永远占住 */
+
+  .chip.warn b, .chip.warn i { color: var(--warn); }
+  .chip.good b, .chip.good i { color: var(--accent); }
+  .chip.bad  b, .chip.bad  i { color: var(--bad); }
   .chip.off { opacity: .45; }
 
   main {
@@ -199,7 +227,15 @@
     color: var(--text);
     font-weight: 600;
     font-family: ui-monospace, Consolas, monospace;
+    display: inline-block;
+    text-align: right;
   }
+  /* 底栏同理：收发帧数一直在涨，不给占位就会把后面的项推来推去 */
+  #f-frames { min-width: 12ch; }
+  #f-sdrop  { min-width: 5ch; }
+  #f-uptime { min-width: 7ch; }
+  #f-topic  { min-width: 22ch; text-align: left; }
+  #f-det    { min-width: 5ch; }
   footer .status .bad b { color: var(--bad); }
   footer .status .warn b { color: var(--warn); }
   footer .status .good b { color: var(--accent); }
@@ -224,7 +260,7 @@
       <div class="chip"><label>端到端</label><b id="s-lat">--</b>ms</div>
       <div class="chip"><label>码率</label><b id="s-rate">--</b>Mbps</div>
       <div class="chip"><label>帧</label><b id="s-size">--</b>KB</div>
-      <div class="chip" id="c-sharp"><label>清晰度</label><b id="s-sharp">--</b></div>
+      <div class="chip" id="c-sharp"><label>清晰度</label><b id="s-sharp">--</b><i id="s-verdict"></i></div>
       <div class="chip" id="c-infer"><label>推理</label><b id="s-infer">--</b>ms</div>
       <div class="chip" id="c-obj"><label>目标</label><b id="s-obj">--</b></div>
       <div class="chip" id="c-drop"><label>丢帧</label><b id="s-drop">0</b></div>
@@ -281,6 +317,7 @@
     rate: document.getElementById('s-rate'),
     size: document.getElementById('s-size'),
     sharp: document.getElementById('s-sharp'),
+    verdict: document.getElementById('s-verdict'),
     obj: document.getElementById('s-obj'),
     drop: document.getElementById('s-drop'),
     res: document.getElementById('res'),
@@ -512,8 +549,11 @@
     el.infer.textContent = header.det ? header.infer_ms.toFixed(1) : '--';
     el.cInfer.classList.toggle('off', !header.det);
 
-    // lat_ms <= 0 表示采集端没给时间戳（t=0），那时算出来的延迟没有意义
-    el.lat.textContent = header.lat_ms > 0 ? header.lat_ms.toFixed(1) : '--';
+    // lat_ms <= 0 表示采集端没给时间戳（t=0），那时算出来的延迟没有意义。
+    // 上万毫秒只可能来自两端时钟不同步，封顶显示，免得把一个异常值顶得撑破布局。
+    el.lat.textContent = header.lat_ms > 0
+      ? Math.min(header.lat_ms, 9999.9).toFixed(1)
+      : '--';
     el.obj.textContent = header.det ? summarizeDets(header.dets) : '--';
     el.cObj.classList.toggle('off', !header.det);
 
@@ -521,7 +561,10 @@
 
     if (sharpScore >= 0) {
       const [label, cls] = sharpLabel(sharpScore);
-      el.sharp.textContent = `${label} ${sharpScore.toFixed(0)}`;
+      // 数字和判级分开写：判级文字固定 4ch，数字右对齐占 4ch，
+      // 两者都不随数值变化，"没焦 5" 和 "合焦 1823" 占的宽度一样。
+      el.sharp.textContent = sharpScore.toFixed(0);
+      el.verdict.textContent = label;
       el.cSharp.classList.remove('bad', 'warn', 'good');
       if (cls) el.cSharp.classList.add(cls);
       el.cSharp.title = '中心 50% 区域的 Laplacian 方差。<20 完全没焦，80~200 可用，>200 合焦。'
