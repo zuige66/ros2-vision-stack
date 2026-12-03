@@ -30,5 +30,14 @@ if [ ! -e /dev/video0 ]; then
     echo "  然后确认：ls -l /dev/video* && lsusb"
 fi
 
+# 打印实际生效的 DDS 设置。采集和网页两个终端必须一致，不一致会互相看不见，
+# 症状是"网页一直等待第一帧"，而两边都不报错。
+# 想只走 lo（Wi-Fi 上零组播）：两个终端都用 DDS_LOCAL=1 启动。
+if [ -n "${DDS_LOCAL:-}" ]; then
+    export ROS_LOCALHOST_ONLY="$DDS_LOCAL"
+fi
+echo "DDS: ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-<未设置>}" \
+     "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-<未设置>}（两个终端要一致）"
+
 exec ros2 run usb_cam_link usb_cam_node --ros-args \
     --params-file "$PARAMS" "$@"

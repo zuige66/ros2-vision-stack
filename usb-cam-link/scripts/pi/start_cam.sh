@@ -23,5 +23,11 @@ fi
 
 source_ros
 
+# 必须和 arm 服务一致：vision-cam.service 里写的是 ROS_LOCALHOST_ONLY=1，
+# 而 ROS 的 setup.bash 自己会把它设成 0，所以这里显式钉成 1。
+# 否则"服务跑采集 + 手动跑网页"会互相看不见（网页一直等待第一帧）。
+# 跨机订阅（模式 A）时两边都用 DDS_LOCAL=0 启动。
+export ROS_LOCALHOST_ONLY="${DDS_LOCAL:-1}"
+
 exec ros2 run usb_cam_link usb_cam_node --ros-args \
     --params-file "$CAM_PARAMS" "$@"

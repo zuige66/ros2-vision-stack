@@ -16,6 +16,7 @@
 import asyncio
 import json
 import os
+import socket
 import struct
 import threading
 import time
@@ -111,12 +112,20 @@ class ViewerNode(Node):
     def _watch_first_frame(self):
         if self._frames_in > 0:
             return
+        # 措辞注意：这里只是"订阅建立后一帧都没收到"，不代表对端已连上。
+        # 写成"已连接"会让用户以为只有数据问题，反而查错方向。
+        # 同机两个终端最常见的坑就是 ROS_LOCALHOST_ONLY 一个设了一个没设，
+        # 双方谁也发现不了谁——把当前值和比对方法直接打出来。
         self.get_logger().warn(
-            f'已连接但还没收到任何 {self.topic} 的消息。依次排查：\n'
+            f'一帧 {self.topic} 都没收到。依次排查：\n'
             '      1) 采集节点在跑吗？新终端里 ros2 topic list 看有没有这个话题\n'
-            '      2) 两端 ROS_DOMAIN_ID 是否一致（默认都是 0）\n'
-            '      3) WSL 的 mirrored 网络模式下 lo 组播常常不通：\n'
-            '         两个终端都 export ROS_LOCALHOST_ONLY=1 再重启节点',
+            '      2) 同机两个终端 DDS 设置必须一致，各敲一次：\n'
+            '           printenv ROS_LOCALHOST_ONLY ROS_DOMAIN_ID\n'
+            f'         本进程：ROS_LOCALHOST_ONLY='
+            f'{os.environ.get("ROS_LOCALHOST_ONLY", "<未设置>")} '
+            f'ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "<未设置>")}\n'
+            '      3) 混着设会互相看不见（一个只听 lo，一个走所有网卡）：\n'
+            '         两个终端都用 DDS_LOCAL=1 启动，或都 export ROS_LOCALHOST_ONLY=1',
             throttle_duration_sec=10.0)
 
     # ---------- 订阅回调：只存帧，不做任何耗时操作 ----------
@@ -332,7 +341,20 @@ class WebServer(threading.Thread):
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         site = web.TCPSite(runner, self.node.bind, self.node.port)
-        await site.start()
+        try:
+            await site.start()
+        except OSError as exc:
+            # main() 里已经预检过，走到这里说明端口是在这两步之间被别人抢走的。
+            # 兜底：说清楚并让整个进程退出，不留下"HTTP 死了但节点还在跑"的僵尸。
+            self.node.get_logger().error(
+                f'网页端口 {self.node.port} 绑定失败（{exc}）。'
+                f'查看占用者： ss -ltnp | grep \':{self.node.port}\'')
+            self.node.shutdown()
+            try:
+                rclpy.shutdown()
+            except Exception:  # noqa: BLE001 - 已在关闭流程里，不能再抛
+                pass
+            return
         # 0.0.0.0 是"监听所有网卡"，不能直接粘进浏览器。
         host = 'localhost' if self.node.bind in ('0.0.0.0', '::', '') \
             else self.node.bind
@@ -390,9 +412,40 @@ class WebServer(threading.Thread):
         return ws
 
 
+def _port_free(host, port):
+    """能不能绑上这个地址。绑一次、立刻放掉，比解析 ss/lsof 更可靠。
+
+    SO_REUSEADDR 保证 TIME_WAIT 的旧连接不算冲突；而 Linux 上它不允许绑到
+    仍在 LISTEN 的端口，所以"别人正占着"一定能测出来。
+    """
+    family = socket.AF_INET6 if ':' in host else socket.AF_INET
+    probe = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
 def main(args=None):
     rclpy.init(args=args)
     node = ViewerNode()
+
+    # 端口占用要在建 HTTP 线程之前查。原来是在 aiohttp 线程里 bind，
+    # 失败时抛的是线程内异常：终端只看到一串 Traceback，节点本身还在空转，
+    # 一直警告"没收到消息"，而浏览器连的其实是上一个进程——极难判断。
+    if not _port_free(node.bind, node.port):
+        node.get_logger().error(
+            f'网页端口 {node.port} 已被占用，本进程不启动（否则浏览器看到的还是旧进程）。\n'
+            f'      查看占用者： ss -ltnp | grep \':{node.port}\'\n'
+            f'      九成是上一个 viewer 没退干净： pkill -f \'cam_viewer/viewer_node\'\n'
+            f'      或者换个端口启动： -p port:=8080')
+        node.destroy_node()
+        rclpy.shutdown()
+        return 2
 
     from ament_index_python.packages import get_package_share_directory
     page_path = os.path.join(

@@ -28,8 +28,11 @@ fi
 source_ros
 
 # 采集与网页同机时 DDS 只走 lo：Wi-Fi 上零组播，延迟更稳。
-# 要让上位机直连订阅（模式 A），这里 export ROS_LOCALHOST_ONLY=0。
-export ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-1}"
+# 和 vision-viewer.service 保持一致（服务里是 1），也才能看见由
+# vision-cam.service 发布的画面——ROS 的 setup.bash 会把该变量设成 0，
+# 不显式写就会和自启服务用的 DDS 口径不一致，表现是网页一直等待第一帧。
+# 要让上位机直连订阅（模式 A），两边都用 DDS_LOCAL=0 启动。
+export ROS_LOCALHOST_ONLY="${DDS_LOCAL:-1}"
 
 # --yolo：等价于 -p model:=$HOME/yolov8n.pt。漏掉 -p model:= 时节点照常出画面、
 # 网页照常能开，只有"点检测框没框"——这个坑太难自己发现，所以给个显式开关。

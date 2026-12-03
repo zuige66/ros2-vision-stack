@@ -1,12 +1,17 @@
-# USB 摄像头 → ROS 2 → 浏览器实时画面
+# USB 摄像头 → ROS 2 → YOLOv8 → 浏览器实时画面
 
-**仓库地址**：https://github.com/zuige66/ros2-vision-stack.git
+**USB 摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble →（可选）YOLOv8 → WebSocket → 浏览器 canvas**
 
-**USB 摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble → WebSocket → 浏览器 canvas**
+稳定 20 fps 出流 ｜ 推理 29 ms/帧 ｜ 局域网浏览器零安装 ｜ 不写内核模块
 
+[实际效果](#实际效果) · [架构](#二架构) · [快速开始](#四快速开始wsl2) · [树莓派部署](#五树莓派部署) · [参数](#六参数) · [排障](#七排障)
+
+**仓库**：https://github.com/zuige66/ros2-vision-stack.git
+
+一台机器接 USB 摄像头做采集，任何有浏览器的设备打开网址就能看到画面；
+再开一个参数，画面里的东西会被 YOLOv8 认出来——框、类别、置信度都在浏览器里实时画。
 面向 Ubuntu 22.04，开发在 WSL2，也可直接跑在原生 Ubuntu（本文档的实拍就是这样跑的），
-最终部署到树莓派。
-不写内核模块，用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
+最终部署到树莓派。不写内核模块，用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
 
 ## 实际效果
 
@@ -18,6 +23,31 @@
 图二是实拍：左边显示器是采集/网页节点的日志，右边笔记本浏览器里是同一路画面。
 两台机器只共用同一个 Wi-Fi，笔记本上没装 ROS、没装 Python、没装任何插件，
 打开浏览器就是实时画面——这就是模式 B（一体式）要交付的形态。
+
+**开了 YOLO 之后**（实拍，`--yolo` 启动）：
+
+<img src="docs/images/yolo-view.jpg" width="720" alt="浏览器里的检测框：keyboard 79%">
+
+框和标签是前端 canvas 画的，图像本身不二次编码，所以延迟和纯预览时一样。
+标签里的百分比是置信度，画面暗到只有键盘轮廓时它仍能认出来（`keyboard 79%`）。
+
+本机实测（Ubuntu 22.04 台式机 + USB 摄像头 + GTX 1060）：
+
+| 指标 | 实测值 |
+|---|---|
+| 采集 | 1280×720 @ 20 fps，MJPG 直通，JPEG 质量 80（这颗模组 720p 上限就是 20 fps） |
+| 网页出流 | 19.5~19.9 fps，每帧约 57 KB，带宽约 **9 Mbps** |
+| YOLOv8n 推理 | **29~32 ms/帧**（GPU，imgsz 640）；同机纯 CPU 是 565 ms |
+| 检测框 | 前端 canvas 绘制，随帧下发，不额外占带宽 |
+| 局域网访问 | 另一台电脑浏览器直开 `http://<IP>:8000`，客户端不装任何东西 |
+
+> **环境已经装好，只想再跑一次？**两个终端：
+> ```bash
+> bash ~/usb-cam-link/scripts/wsl/02_run_cam.sh            # 终端 A：采集
+> bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh --yolo  # 终端 B：网页 + 检测
+> ```
+> 浏览器开 `http://<本机IP>:8000`（`--yolo` 去掉就是纯预览）。
+> **两个终端都要在跑**：只有网页节点时，页面会一直"等待第一帧"。
 
 ---
 
@@ -366,17 +396,20 @@ curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 | `threads` | 4 | torch 线程数，按物理核给 |
 
 **开检测后帧率会降，这是设计如此，不是卡住了**：推理 worker 只取最新一帧、不排队
-（`/health` 里的 `dropped` 就是这个差值），所以页面帧率 = 推理帧率，采集端仍然
-30fps 在跑。
+（`/health` 里的 `dropped` 就是这个差值），所以页面帧率 = **min(采集帧率, 推理帧率)**。
+推理慢于采集时，采集端照常在跑，被合并掉的帧就是 `dropped`。
 
-实测（A10-7850K，4 线程 CPU，ultralytics 8.4 / torch 2.14 CPU 版）：
+实测（ultralytics 8.4 / torch 2.14）：
 
 | 平台 | `imgsz=640` | `imgsz=416` |
 |---|---|---|
+| **GTX 1060 6G（cu126 版 torch）** | **29~32 ms → 可跑满 20 fps 采集** | 约 20 ms |
 | A10-7850K（2014 老四核，纯 CPU） | 565 ms → 1.8 fps | 270 ms → 3.6 fps |
-| GTX 1060 6G（要装 CUDA 版 torch） | 约 10 ms → 60 fps（未实测） | — |
-| Pi 5 | 5~8 fps | 10~15 fps |
-| Pi 4 | 2~3 fps | 5 fps 左右 |
+| Pi 5（CPU） | 5~8 fps | 10~15 fps |
+| Pi 4（CPU） | 2~3 fps | 5 fps 左右 |
+
+判断到底走没走 GPU，别看画面，看 HUD 的 `推理` 毫秒数：**几十毫秒级 = GPU，
+几百毫秒 = 还在 CPU**。
 
 验证方式是拿一张笔记本照片喂进话题：`laptop 0.955`、`tv 0.493`，框位置对。
 也就是说链路是通的，**慢是因为 CPU 推理，不是推流**。
@@ -400,7 +433,8 @@ curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 > # 期望：2.14.1+cu126 True
 > ```
 >
-> 约 2.2GB（torch 833MB + nvidia 运行库 1.2GB），2~3MB/s 下十几分钟。
+> 实测约 4.1GB（torch 869MB + cudnn/cublas/nccl/triton 等运行库），
+> 2~3MB/s 下约 45 分钟。装的时候别中断，torch 和 nvidia 包版本是绑死的。
 > `viewer.yaml` 不用改，ultralytics 自动选 GPU。
 >
 > 三个常见报错：
@@ -516,7 +550,8 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | 帧率只有 10fps（另一种） | 用了 MJPG 但模组上限就是 10 | 换 `fourcc: YUYV`，看 `cam_probe` 的帧率表 |
 | 画面延迟越跑越大 | 订阅端用了 RELIABLE 深队列 | 两端都必须是 `BEST_EFFORT + KEEP_LAST(1)` |
 | 浏览器一片空白，`/health` 里 `frames_in` 不涨 | 采集节点没出流 | 看终端 A 的日志，确认话题名一致 |
-| 页面显示「已连接，等待第一帧」 | WebSocket 通了但一帧没收到：要么订阅端没收到消息，要么 DDS 发现不到对端 | `bash scripts/wsl/08_diag_pipeline.sh --ros`，一次看清 `node list` / `topic hz` / `frames_in` |
+| 页面显示「已连接，等待第一帧」 | WebSocket 通了但一帧没收到：**最常见是采集那个终端根本没启动**（只开了网页节点） | 先确认终端 A 在跑；再 `bash scripts/wsl/08_diag_pipeline.sh --ros` 看 `node list` / `topic hz` / `frames_in` |
+| 两个终端都在跑，仍然一帧没有 | 两边 DDS 口径不一致（一个只听 lo、一个走所有网卡） | 各敲一次 `printenv ROS_LOCALHOST_ONLY ROS_DOMAIN_ID`，两个脚本启动时也会打印这一行；不一致就用 `DDS_LOCAL=1` 同时重启两边 |
 | 页面遮罩显示「画面已停止 · 已有 N 秒没收到新帧」 | 曾经有画面，现在断了（采集节点退出/设备掉了/链路卡死） | 看采集端终端：出现「等待摄像头插入」就是设备掉了，插回去 1 秒内自动恢复；没有这句说明节点真的退了 |
 | 拔掉摄像头，采集终端立刻退出 | 老版本的退出条件（`errors > 100`）在 UVC 掉线时毫秒内就满足，等于「一拔就退」 | 现在默认 `reconnect: true`，不再退出；确实想让它退就设 `reconnect: false` |
 | 插回去没反应，日志里也没有「已重新连上」 | 设备被别的东西占着，或换了编号但 `reconnect_scan` 关了 | `sudo fuser -v /dev/video*` 看占用；把 `reconnect_scan` 打开，或手动把 `device` 改成 `cam_probe` 报出来的那个节点 |
@@ -567,3 +602,34 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 ## License
 
 MIT
+
+---
+
+## English
+
+A real-time vision pipeline: **USB camera → V4L2 → ROS 2 → (optional) YOLOv8 → browser**.
+
+A C++ node captures from any UVC camera through raw V4L2 ioctls (`S_FMT` / `REQBUFS` /
+`mmap` / `QBUF` / `STREAMON` / `DQBUF`), converts frames to JPEG (MJPG modules pass
+through without re-encoding) and publishes `sensor_msgs/CompressedImage` with
+`BEST_EFFORT + KEEP_LAST(1)`, so the queue can never build up. A Python node subscribes,
+optionally runs YOLOv8n on the latest frame only (no queuing), and pushes the original
+frame plus vector boxes to the browser over `[4B length][JSON header][JPEG]` WebSocket.
+
+Measured on Ubuntu 22.04, 1280×720 @ 20 fps, ~57 KB/frame (~9 Mbps), YOLOv8n at
+**29~32 ms/frame** on a GTX 1060 (565 ms on CPU). Client needs nothing but a browser.
+
+```bash
+bash scripts/wsl/02_run_cam.sh              # terminal A: capture
+bash scripts/wsl/03_run_viewer.sh --yolo     # terminal B: web + detection
+# open http://<host-ip>:8000
+```
+
+Also runs on Raspberry Pi 5 (Ubuntu 24.04 / ROS 2 Jazzy) — see
+[`docs/树莓派部署.md`](docs/树莓派部署.md). Inference stays optional and degrades
+silently to pure preview when `ultralytics` or the weights are missing.
+
+No kernel module is written: the built-in `uvcvideo` driver binds the device, and the
+capture layer is implemented in user space — see
+[`docs/设计说明.md`](docs/设计说明.md) for the reasoning.
+

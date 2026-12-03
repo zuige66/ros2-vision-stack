@@ -27,6 +27,17 @@ source /opt/ros/humble/setup.bash
 source "$WORK/ros2_ws/install/setup.bash"
 set -u
 
+# 打印实际生效的 DDS 设置。两个终端必须一致，不一致会互相看不见
+# （一个只听 lo、一个走所有网卡），症状是"网页一直等待第一帧"，而两边都不报错。
+# 注意 ROS 的 setup.bash 自己会把 ROS_LOCALHOST_ONLY 设成 0，
+# 所以这里不再用 ${VAR:-1} 那种"默认值"——它永远拿不到 1，只会让人误会。
+# 想只走 lo（Wi-Fi 上零组播）：两个终端都用 DDS_LOCAL=1 启动。
+if [ -n "${DDS_LOCAL:-}" ]; then
+    export ROS_LOCALHOST_ONLY="$DDS_LOCAL"
+fi
+echo "DDS: ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-<未设置>}" \
+     "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-<未设置>}（两个终端要一致）"
+
 # --yolo：等价于 -p model:=$HOME/yolov8n.pt。加这个开关是因为漏掉 -p model:=
 # 时，节点照常出画面、网页也照常能开，只有"点检测框没框"——太难自己发现。
 EXTRA=()
