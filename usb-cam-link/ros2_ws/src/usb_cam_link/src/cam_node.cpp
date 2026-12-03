@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -88,6 +90,19 @@ public:
     // 0=Disabled 1=50Hz 2=60Hz。国内给 1，否则灯管下会有滚动暗带。
     controls_.power_line_freq = declare_parameter<int>("power_line_freq", 1);
 
+    // 掉线重连。默认开：拔掉摄像头后进程不退，等设备回来自己接上。
+    // 换摄像头（拔 A 插 B）时不用重启节点，也不用 restart 服务。
+    reconnect_ = declare_parameter<bool>("reconnect", true);
+    reconnect_interval_ = declare_parameter<double>("reconnect_interval", 1.0);
+    reconnect_after_errors_ = declare_parameter<int>("reconnect_after_errors", 20);
+    reconnect_scan_ = declare_parameter<bool>("reconnect_scan", true);
+    if (reconnect_interval_ < 0.1) {
+      reconnect_interval_ = 0.1;
+    }
+    if (reconnect_after_errors_ < 1) {
+      reconnect_after_errors_ = 1;
+    }
+
     rclcpp::QoS qos(rclcpp::KeepLast(1));
     qos.best_effort();
     pub_ = create_publisher<sensor_msgs::msg::CompressedImage>(topic_, qos);
@@ -95,28 +110,47 @@ public:
     jpeg_params_ = {cv::IMWRITE_JPEG_QUALITY, quality_};
   }
 
-  bool open_camera()
+  /// 打开并启动指定设备。
+  ///
+  /// verbose=false 时错误降级成 DEBUG：重连循环里每秒试一次，
+  /// 用 ERROR 会把日志刷满，真正有用的"已重新连上"反而看不见。
+  bool open_camera(const std::string & dev, bool verbose, std::string * last_err = nullptr)
   {
     std::string err;
-    if (!cam_.open_device(device_, &err)) {
-      RCLCPP_ERROR(get_logger(), "%s", err.c_str());
+    auto fail = [&](const std::string & msg) {
+      if (last_err != nullptr) {
+        *last_err = msg;
+      }
+      if (verbose) {
+        RCLCPP_ERROR(get_logger(), "%s", msg.c_str());
+      } else {
+        RCLCPP_DEBUG(get_logger(), "%s", msg.c_str());
+      }
       return false;
+    };
+
+    if (!cam_.open_device(dev, &err)) {
+      return fail(err);
     }
 
     if (!cam_.set_format(fourcc_, width_, height_, fps_, &err)) {
-      RCLCPP_ERROR(get_logger(), "%s", err.c_str());
-      return false;
+      // 必须 stop()：open 那一步已经拿到 fd，直接 return 会漏 fd。
+      // 重连循环每秒一次，几十次之后 fd 就用光，报 "Too many open files"。
+      cam_.stop();
+      return fail(err);
     }
 
     const CameraFormat & f = cam_.format();
-    if (f.fourcc != fourcc_) {
-      RCLCPP_WARN(
-        get_logger(), "请求 %s，驱动只给 %s —— 已按驱动实际格式继续",
-        fourcc_.c_str(), f.fourcc.c_str());
-    }
-    if (f.width != width_ || f.height != height_) {
-      RCLCPP_WARN(
-        get_logger(), "请求 %dx%d，驱动实际 %dx%d", width_, height_, f.width, f.height);
+    if (verbose) {
+      if (f.fourcc != fourcc_) {
+        RCLCPP_WARN(
+          get_logger(), "请求 %s，驱动只给 %s —— 已按驱动实际格式继续",
+          fourcc_.c_str(), f.fourcc.c_str());
+      }
+      if (f.width != width_ || f.height != height_) {
+        RCLCPP_WARN(
+          get_logger(), "请求 %dx%d，驱动实际 %dx%d", width_, height_, f.width, f.height);
+      }
     }
 
     if (controls_.lock) {
@@ -126,7 +160,7 @@ public:
           get_logger(), "已锁死 %d 项控件（曝光 %d x100us、增益 %d、亮度 %d、去频闪 %d）",
           n, controls_.exposure, controls_.gain, controls_.brightness,
           controls_.power_line_freq);
-      } else {
+      } else if (verbose) {
         RCLCPP_WARN(
           get_logger(),
           "控件一项都没写进去，暗光下自动曝光可能把帧率压到 10fps（用 cam_probe 看支持哪些控件）");
@@ -136,15 +170,96 @@ public:
     }
 
     if (!cam_.start(buffers_, &err)) {
-      RCLCPP_ERROR(get_logger(), "%s", err.c_str());
-      return false;
+      return fail(err);
     }
 
     RCLCPP_INFO(
       get_logger(), "%s %s %dx%d @%.1ffps stride=%d -> %s (q%d, buffers %d)",
-      device_.c_str(), f.fourcc.c_str(), f.width, f.height, f.fps,
+      dev.c_str(), f.fourcc.c_str(), f.width, f.height, f.fps,
       f.bytesperline, topic_.c_str(), quality_, buffers_);
     return true;
+  }
+
+  bool open_camera() {return open_camera(device_, true);}
+
+  /// 启动：先试一次配置里的设备；reconnect 开着就一直等它出现。
+  /// 返回 false 表示拿不到设备且不该等（reconnect=false 或 rclcpp 已关）。
+  bool start()
+  {
+    if (open_camera(device_, true)) {
+      return true;
+    }
+    if (!reconnect_) {
+      return false;
+    }
+    RCLCPP_WARN(
+      get_logger(), "启动时没有可用的摄像头，进入等待（插入后自动开始推流，Ctrl-C 退出）");
+    return wait_for_camera();
+  }
+
+  /// 掉线后等设备回来：先释放资源，再按间隔重试，成功就返回 true。
+  /// 返回 false 表示 rclcpp 已经关了（Ctrl-C / systemctl stop），调用方该退出。
+  bool wait_for_camera()
+  {
+    cam_.stop();
+
+    int attempt = 0;
+    while (rclcpp::ok()) {
+      // 分片睡 100ms：Ctrl-C 后最迟 0.1 秒就能响应，不用等满一个重试间隔。
+      const int slices = static_cast<int>(reconnect_interval_ * 10.0);
+      for (int i = 0; i < slices && rclcpp::ok(); ++i) {
+        rclcpp::sleep_for(std::chrono::milliseconds(100));
+      }
+      if (!rclcpp::ok()) {
+        break;
+      }
+
+      ++attempt;
+      std::string last_err;
+      for (const auto & dev : candidate_devices()) {
+        if (open_camera(dev, false, &last_err)) {
+          if (dev != device_) {
+            RCLCPP_WARN(
+              get_logger(), "设备换到 %s（原来是 %s），已继续推流",
+              dev.c_str(), device_.c_str());
+            device_ = dev;
+          } else {
+            RCLCPP_INFO(
+              get_logger(), "设备已重新连上：%s（重试 %d 次，约 %.0f 秒）",
+              dev.c_str(), attempt, attempt * reconnect_interval_);
+          }
+          return true;
+        }
+      }
+
+      // 每秒打一行会把日志刷爆；但只打第 1 次也不对——等 30 秒没动静
+      // 会让人以为进程卡死了。前三次都给，之后每 30 次一次。
+      if (attempt <= 3 || attempt % 30 == 0) {
+        std::string extra = last_err.empty() ? std::string() : "：" + last_err;
+        RCLCPP_INFO(
+          get_logger(), "等待摄像头插入……（已重试 %d 次，约 %.0f 秒）%s",
+          attempt, attempt * reconnect_interval_, extra.c_str());
+      }
+    }
+    return false;
+  }
+
+  /// 重连时要试哪些设备节点。
+  /// 配置的路径排第一；reconnect_scan 开着再扫 /dev/video0..9，
+  /// 这样拔了 A 插上 B、枚举到另一个编号也能自己认出来。
+  std::vector<std::string> candidate_devices() const
+  {
+    std::vector<std::string> out{device_};
+    if (!reconnect_scan_) {
+      return out;
+    }
+    for (int i = 0; i < 10; ++i) {
+      std::string path = "/dev/video" + std::to_string(i);
+      if (path != device_ && ::access(path.c_str(), R_OK | W_OK) == 0) {
+        out.push_back(path);
+      }
+    }
+    return out;
   }
 
   void run()
@@ -159,6 +274,8 @@ public:
     int64_t errors = 0;
     int64_t corrupt = 0;
     int64_t bytes_total = 0;
+    // 连续失败次数：成功取到一帧就清零。判定"掉线"看它，不看累计值。
+    int consecutive_errors = 0;
     double enc_ms_total = 0.0;
     auto window_start = clock::now();
 
@@ -168,12 +285,32 @@ public:
       if (!cam_.acquire(&frame, timeout_ms_, &err)) {
         if (!err.empty()) {
           ++errors;
-          if (errors % 50 == 1) {
-            RCLCPP_WARN(get_logger(), "取帧失败（累计 %ld 次）：%s",
-              static_cast<long>(errors), err.c_str());
+          ++consecutive_errors;
+          if (consecutive_errors == 1) {
+            RCLCPP_WARN(get_logger(), "取帧失败：%s", err.c_str());
           }
-          if (errors > 100) {
-            // 连续大量失败一般是设备掉了，退出让 systemd 拉起来重连。
+          // 拔掉 UVC 时 poll 立刻返回 POLLERR/ENODEV，错误是"瞬间攒够"的，
+          // 原来那句 errors > 100 其实等于"一拔就退"。
+          // 现在按连续失败判掉线，然后停在这里等设备回来，进程不退出。
+          if (consecutive_errors >= reconnect_after_errors_) {
+            if (reconnect_) {
+              RCLCPP_WARN(
+                get_logger(), "连续 %d 次取帧失败（%s），判定设备掉线",
+                consecutive_errors, err.c_str());
+              if (!wait_for_camera()) {
+                break;  // rclcpp 被关了
+              }
+              consecutive_errors = 0;
+              window_start = clock::now();
+              bytes_total = 0;
+              enc_ms_total = 0.0;
+              continue;
+            }
+            RCLCPP_ERROR(
+              get_logger(), "连续 %d 次取帧失败，且 reconnect=false，退出", consecutive_errors);
+            break;
+          }
+          if (!reconnect_ && errors > 100) {
             RCLCPP_ERROR(get_logger(), "错误过多，退出");
             break;
           }
@@ -183,6 +320,8 @@ public:
         }
         continue;
       }
+
+      consecutive_errors = 0;
 
       // 坏帧（等时传输不完整）：缓冲必须还回去，否则队列耗尽就再也取不到帧；
       // 但数据不能发——浏览器能解半截 JPEG，只会显示成撕裂的彩条。
@@ -308,6 +447,11 @@ private:
   int timeout_ms_ = 1000;
   int print_every_ = 40;
 
+  bool reconnect_ = true;
+  double reconnect_interval_ = 1.0;
+  int reconnect_after_errors_ = 20;
+  bool reconnect_scan_ = true;
+
   CameraControls controls_;
   V4l2Camera cam_;
   std::vector<int> jpeg_params_;
@@ -320,7 +464,8 @@ int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<usb_cam_link::CamNode>();
-  if (!node->open_camera()) {
+  // start() 里已经处理了"插着就跑"和"没插就等"两种情况。
+  if (!node->start()) {
     rclcpp::shutdown();
     return 1;
   }

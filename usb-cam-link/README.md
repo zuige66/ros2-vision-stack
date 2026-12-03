@@ -395,6 +395,20 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | `gain`/`brightness` | 8 / 0 | 固定值，避免自动算法来回跳。偏暗先加 gain（0~63） |
 | `power_line_freq` | 1 | 去频闪：0=关 1=50Hz 2=60Hz。国内给 1 |
 | `lock_controls` | true | 关掉就交回自动曝光，暗光下会掉帧、亮度漂移 |
+| `reconnect` | true | **拔掉不退出**，停在那里等设备回来自动续上 |
+| `reconnect_interval` | 1.0 | 重连重试间隔（秒） |
+| `reconnect_after_errors` | 20 | 连续多少次取帧失败判定掉线；**帧超时不计**，那是正常空转 |
+| `reconnect_scan` | true | 重连时扫 `/dev/video0..9`，插到另一个 USB 口也能认出来 |
+
+> **热插拔**：`reconnect: true`（默认）时拔掉摄像头，进程**不退出**，只打一行
+> `设备掉线，已释放 /dev/video0，等待重新插入`，然后每秒试一次。插回去（或换一颗
+> 插上）1 秒内自动恢复推流，页面从「画面已停止」直接回到实时画面，**不用重启节点、
+> 不用 restart 服务、不用重跑脚本**。
+>
+> 为什么不用 systemd 的 `Restart=always` 顶这件事：服务配了
+> `StartLimitBurst=5 / 60s`，摄像头不在的那一分钟里重启 5 次就被 systemd 拉黑
+> （`start request repeated too quickly`），之后插上也不动了，只能手动
+> `systemctl --user reset-failed`。进程内重连没有这个坑。
 
 > 上面这些默认值都来自 `cam_probe` 对 FHD C3 Camera 的实测，换一颗摄像头务必先跑一遍
 > `~/cam_probe` 再改——不同模组的帧率表和控件范围差别很大。
@@ -427,7 +441,9 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | 画面延迟越跑越大 | 订阅端用了 RELIABLE 深队列 | 两端都必须是 `BEST_EFFORT + KEEP_LAST(1)` |
 | 浏览器一片空白，`/health` 里 `frames_in` 不涨 | 采集节点没出流 | 看终端 A 的日志，确认话题名一致 |
 | 页面显示「已连接，等待第一帧」 | WebSocket 通了但一帧没收到：要么订阅端没收到消息，要么 DDS 发现不到对端 | `bash scripts/wsl/08_diag_pipeline.sh --ros`，一次看清 `node list` / `topic hz` / `frames_in` |
-| 页面遮罩显示「画面已停止 · 已有 N 秒没收到新帧」 | 曾经有画面，现在断了（采集节点退出/设备掉了/链路卡死） | 看采集端终端；设备掉了就重做 `attach_camera.ps1` |
+| 页面遮罩显示「画面已停止 · 已有 N 秒没收到新帧」 | 曾经有画面，现在断了（采集节点退出/设备掉了/链路卡死） | 看采集端终端：出现「等待摄像头插入」就是设备掉了，插回去 1 秒内自动恢复；没有这句说明节点真的退了 |
+| 拔掉摄像头，采集终端立刻退出 | 老版本的退出条件（`errors > 100`）在 UVC 掉线时毫秒内就满足，等于「一拔就退」 | 现在默认 `reconnect: true`，不再退出；确实想让它退就设 `reconnect: false` |
+| 插回去没反应，日志里也没有「已重新连上」 | 设备被别的东西占着，或换了编号但 `reconnect_scan` 关了 | `sudo fuser -v /dev/video*` 看占用；把 `reconnect_scan` 打开，或手动把 `device` 改成 `cam_probe` 报出来的那个节点 |
 | 不确定断在哪一层 | 浏览器只会说"等待第一帧"，HTTP / 握手 / 帧格式 / JPEG 四种问题长得一样 | `python3 scripts/tests/ws_check.py`，四层逐段打印，缺 EOI 就是采集端在发坏帧 |
 | 想确认「ROS 2 → 网页」本身没问题 | 摄像头可能才是问题源，但没法定 | 换成合成源：`bash scripts/wsl/10_run_fake_cam.sh`，画面是棋盘格+帧号，全绿说明链路没问题 |
 | 画面撕裂成彩条、下半部糊成色块 | **坏帧**：等时传输丢字节。WSL 走 usbip 时内核常**不置** `V4L2_BUF_FLAG_ERROR`，坏数据照样被当成好帧交上来（实测 5 帧坏 3 帧，`FF D9` 的 `FF` 都丢了） | 节点已加 SOI/EOI 结构校验，坏帧直接丢弃并计入 `坏帧 N`；`v4l2-ctl --stream-to` 直抓可确认责任方；根治只能上真实 USB 口 |
