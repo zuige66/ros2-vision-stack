@@ -362,17 +362,35 @@ curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 验证方式是拿一张笔记本照片喂进话题：`laptop 0.955`、`tv 0.493`，框位置对。
 也就是说链路是通的，**慢是因为 CPU 推理，不是推流**。
 
-> 台式机/笔记本上有独显的话，别用 CPU 版 torch。驱动版本决定 CUDA 版本：
-> `nvidia-smi` 右上角的 `CUDA Version` 是 12.4 就装 cu124：
+> 台式机/笔记本上有独显的话，别用 CPU 版 torch。两个坑必须先知道：
+>
+> **① 只写 `--upgrade torch` 不会生效。** pip 只比版本号，装着的 `2.14.1+cpu`
+> 和索引里的 `2.14.1+cu126` 在它眼里"已经满足"，直接跳过，一个字节都不下载。
+> 必须把带 `+cuXXX` 的完整版本号写死。
+>
+> **② 索引要按驱动选。** 驱动 550（`nvidia-smi` 右上角 `CUDA Version: 12.4`）用
+> **cu126**：cu124 索引里没有 cp310 的 x86_64 轮子（只有 2.6 及更早的旧命名），
+> cu128 要更新的驱动。CUDA 12.x 有次版本兼容，550 跑 12.6 的轮子没问题。
 >
 > ```bash
-> /usr/bin/python3 -m pip install --user --upgrade torch torchvision \
->     --index-url https://download.pytorch.org/whl/cu124
-> /usr/bin/python3 -c "import torch; print(torch.cuda.is_available())"   # 要 True
+> /usr/bin/python3 -m pip install --user --upgrade \
+>     --index-url https://download.pytorch.org/whl/cu126 \
+>     "torch==2.14.1+cu126" "torchvision==0.29.1+cu126"
+>
+> /usr/bin/python3 -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+> # 期望：2.14.1+cu126 True
 > ```
 >
-> `viewer.yaml` 不用改，ultralytics 会自动选 GPU。装错版本（比如驱动 550 配 cu128）
-> 会报 `CUDA driver version is insufficient`，换回低一档的 CUDA 索引即可。
+> 约 2.2GB（torch 833MB + nvidia 运行库 1.2GB），2~3MB/s 下十几分钟。
+> `viewer.yaml` 不用改，ultralytics 自动选 GPU。
+>
+> 三个常见报错：
+>
+> | 现象 | 原因 |
+> |---|---|
+> | `Retrying … 127.0.0.1:10808 Connection refused` | shell 里设了 `http_proxy` 但代理客户端没开。`unset http_proxy https_proxy` 或把代理打开 |
+> | `Requirement already satisfied: torch … +cpu` | 没写死版本，见上面 ① |
+> | `CUDA driver version is insufficient` | 索引选高了，降一档（cu128 → cu126） |
 
 
 ## 五、树莓派部署
