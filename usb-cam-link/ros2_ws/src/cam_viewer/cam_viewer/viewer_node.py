@@ -344,8 +344,11 @@ class WebServer(threading.Thread):
         await runner.cleanup()
 
     async def _index(self, request):
+        # 前端是单文件，改完重启节点就该生效。不加 no-store 时浏览器会按
+        # 启发式缓存旧页面，改完看不出变化，会误以为节点没重启。
         return web.Response(
-            text=self.page_provider(), content_type='text/html', charset='utf-8')
+            text=self.page_provider(), content_type='text/html', charset='utf-8',
+            headers={'Cache-Control': 'no-store'})
 
     async def _health(self, request):
         return web.json_response(self.node.health())

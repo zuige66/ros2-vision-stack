@@ -152,7 +152,10 @@
     background: #000;
     cursor: zoom-in;
   }
-  #view:fullscreen { border-radius: 0; border: 0; cursor: zoom-out; }
+  /* 全屏的是整个 stage 而不是 canvas：canvas 单独全屏时工具条不在全屏元素里，
+     一进全屏按钮就全没了，演示时想中途截图/录制必须先退出全屏。 */
+  #stage:fullscreen { padding: 0; background: #000; }
+  #stage:fullscreen #view { border: 0; border-radius: 0; cursor: zoom-out; }
 
   .overlay {
     position: absolute;
@@ -170,11 +173,12 @@
   .overlay.hide { opacity: 0; }
   .overlay .big { font-size: 15px; color: var(--text); }
 
-  /* 详情面板：按 I 开合。放着原始 header 和 /health，排查时不用开终端 */
+  /* 详情面板：按钮或 I 键开合。放着原始 header 和 /health，排查时不用开终端。
+     底部给工具条让出 60px，两者同时打开也不会叠在一起。 */
   .details {
     position: absolute;
     left: 14px;
-    bottom: 14px;
+    bottom: 74px;
     max-width: min(520px, 60vw);
     max-height: 46vh;
     overflow: auto;
@@ -200,6 +204,94 @@
   }
   .details pre { white-space: pre-wrap; word-break: break-all; }
   .details .sec + .sec { margin-top: 10px; }
+
+  /* 工具条：快捷键只在页面拿到焦点时才生效（切到别的窗口、或者点过浏览器
+     地址栏之后 keydown 就收不到了），所以检测框/截图/录制必须有鼠标能点的入口。 */
+  .toolbar {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    max-width: calc(100% - 28px);
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: rgba(14, 18, 24, .84);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, .5);
+    z-index: 6;
+  }
+
+  .toolbar button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #161b22;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+    font-variant-numeric: tabular-nums;
+  }
+  .toolbar button:hover  { background: #1e2631; border-color: #313c49; }
+  .toolbar button:active { transform: translateY(1px); }
+  .toolbar button svg {
+    width: 14px; height: 14px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* 开关类按钮必须有明确状态：只靠"点了画面没变化"分不清是关掉了还是没生效 */
+  .toolbar button.on {
+    background: rgba(63, 185, 80, .15);
+    border-color: rgba(63, 185, 80, .55);
+    color: var(--accent);
+  }
+  .toolbar button.rec {
+    background: rgba(248, 81, 73, .16);
+    border-color: rgba(248, 81, 73, .6);
+    color: var(--bad);
+  }
+  .toolbar button.rec svg { animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  /* 录制按钮的文字在"录制"和"00:12"之间切换，不定宽会带着整条工具条左右抖 */
+  #tb-rec span { display: inline-block; min-width: 3.4em; text-align: left; }
+
+  /* 操作反馈：截图存了没有、录像多长，不弹提示等于让用户猜 */
+  #toast {
+    position: absolute;
+    left: 50%;
+    bottom: 74px;
+    transform: translate(-50%, 8px);
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: rgba(20, 26, 34, .94);
+    color: var(--text);
+    font-size: 12px;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s, transform .2s;
+    z-index: 7;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.bad  { border-color: rgba(248, 81, 73, .6); color: #ffb3ae; }
 
   footer {
     display: flex;
@@ -244,6 +336,9 @@
     .brand span.sub { display: none; }
     header { padding: 8px 12px; }
     footer .status span.opt { display: none; }
+    .toolbar { gap: 6px; padding: 6px; bottom: 10px; }
+    .toolbar button { padding: 6px 9px; font-size: 11px; }
+    .details { bottom: 66px; }
   }
 </style>
 </head>
@@ -267,7 +362,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="stage">
     <canvas id="view" width="960" height="540"></canvas>
     <div class="overlay" id="overlay">
       <div class="big">等待摄像头画面</div>
@@ -283,10 +378,35 @@
         <pre id="d-health">--</pre>
       </div>
     </div>
+
+    <div class="toolbar" id="toolbar">
+      <button type="button" id="tb-full" title="全屏（也可以直接点画面，Esc 退出）">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        <span>全屏</span>
+      </button>
+      <button type="button" id="tb-boxes" title="显示/隐藏检测框">
+        <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 9h6v6H9z"/></svg>
+        <span>检测框</span>
+      </button>
+      <button type="button" id="tb-info" title="原始帧头与 /health">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 11v5.2M12 7.9v.1"/></svg>
+        <span>详情</span>
+      </button>
+      <button type="button" id="tb-shot" title="把当前画面存成 PNG（含检测框）">
+        <svg viewBox="0 0 24 24"><path d="M4 8.5h3.2L8.8 6h6.4l1.6 2.5H20v9.5H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
+        <span>截图</span>
+      </button>
+      <button type="button" id="tb-rec" title="开始/停止录制，存成 webm">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/></svg>
+        <span>录制</span>
+      </button>
+    </div>
+
+    <div id="toast"></div>
   </main>
 
   <footer>
-    <span id="hint"><kbd>F</kbd> 全屏 · <kbd>B</kbd> 检测框 · <kbd>I</kbd> 详情</span>
+    <span id="hint">点画面全屏 · 底部工具条：检测框 / 详情 / 截图 / 录制（快捷键 <kbd>F</kbd><kbd>B</kbd><kbd>I</kbd> 仍可用）</span>
     <div class="status">
       <span class="opt">话题 <b id="f-topic">--</b></span>
       <span class="opt">检测器 <b id="f-det">--</b></span>
@@ -309,6 +429,15 @@
   const ovSub = document.getElementById('ov-sub');
   const dot = document.getElementById('dot');
   const details = document.getElementById('details');
+  const stage = document.getElementById('stage');
+  const toastEl = document.getElementById('toast');
+  const tb = {
+    full: document.getElementById('tb-full'),
+    boxes: document.getElementById('tb-boxes'),
+    info: document.getElementById('tb-info'),
+    shot: document.getElementById('tb-shot'),
+    rec: document.getElementById('tb-rec'),
+  };
 
   const el = {
     fps: document.getElementById('s-fps'),
@@ -617,8 +746,9 @@
   }
 
   function toggleFullscreen() {
+    // 全屏的是整个 stage：工具条是它的子节点，这样全屏演示途中也能截图/录制
     if (!document.fullscreenElement) {
-      canvas.requestFullscreen && canvas.requestFullscreen();
+      stage.requestFullscreen && stage.requestFullscreen();
     } else {
       document.exitFullscreen();
     }
@@ -626,17 +756,140 @@
 
   canvas.addEventListener('click', toggleFullscreen);
 
+  // ---- 工具条 ---------------------------------------------------------
+  // 键盘快捷键在页面拿不到焦点时就失灵（切到别的窗口、点过地址栏都算），
+  // 所以每个动作都挂了按钮，快捷键只作为习惯补充。
+
+  function toast(msg, bad) {
+    toastEl.textContent = msg;
+    toastEl.classList.toggle('bad', !!bad);
+    toastEl.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => toastEl.classList.remove('show'), 2000);
+  }
+
+  function stamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
+      + `_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    // 立刻 revoke 会让部分浏览器把下载掐断，留 10 秒
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function toggleBoxes() {
+    showBoxes = !showBoxes;
+    tb.boxes.classList.toggle('on', showBoxes);
+    toast(showBoxes ? '检测框：显示' : '检测框：隐藏');
+  }
+
+  function toggleDetails() {
+    details.classList.toggle('show');
+    if (details.classList.contains('show') && lastHeader) {
+      el.dHeader.textContent = JSON.stringify(lastHeader, null, 1);
+    }
+  }
+
+  function screenshot() {
+    if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
+    // 截图取的是画布本身，所以检测框会一起被存下来（和眼睛看到的一致）
+    canvas.toBlob((blob) => {
+      if (!blob) { toast('截图失败', true); return; }
+      saveBlob(blob, `cam_${stamp()}.png`);
+      toast(`已保存截图 ${(blob.size / 1024).toFixed(0)}KB`);
+    }, 'image/png');
+  }
+
+  // ---- 录制：画布 captureStream + MediaRecorder，存 webm ----------------
+  let rec = null;
+  let recChunks = [];
+  let recStartAt = 0;
+  let recTick = 0;
+
+  function recLabel(text) {
+    tb.rec.querySelector('span').textContent = text;
+  }
+
+  function toggleRecord() {
+    if (rec && rec.state !== 'inactive') { rec.stop(); return; }
+
+    if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
+    if (typeof canvas.captureStream !== 'function' || !window.MediaRecorder) {
+      toast('这个浏览器不支持画布录制，换 Chrome/Edge', true);
+      return;
+    }
+    // vp9 比 vp8 省一半体积，Safari 只认裸 webm，按优先级挑第一个能用的
+    const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+      .find((m) => MediaRecorder.isTypeSupported(m));
+    if (!mime) { toast('浏览器不支持 webm 编码', true); return; }
+
+    const stream = canvas.captureStream(30);
+    recChunks = [];
+    try {
+      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
+    } catch (err) {
+      stream.getTracks().forEach((t) => t.stop());
+      toast('录制启动失败：' + err.message, true);
+      return;
+    }
+
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (recTick) { clearInterval(recTick); recTick = 0; }
+      const blob = new Blob(recChunks, { type: mime.split(';')[0] });
+      rec = null;
+      recChunks = [];
+      tb.rec.classList.remove('rec');
+      recLabel('录制');
+      if (blob.size) {
+        saveBlob(blob, `cam_${stamp()}.webm`);
+        toast(`已保存录像 ${(blob.size / 1048576).toFixed(1)}MB`);
+      } else {
+        toast('没录到内容', true);
+      }
+    };
+
+    rec.start(1000);            // 每秒切一片，中途崩溃最多丢 1 秒
+    recStartAt = performance.now();
+    tb.rec.classList.add('rec');
+    recLabel('00:00');
+    recTick = setInterval(() => {
+      const s = Math.floor((performance.now() - recStartAt) / 1000);
+      recLabel(`${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
+    }, 500);
+    toast('开始录制，再点一次停止');
+  }
+
+  tb.full.addEventListener('click', toggleFullscreen);
+  tb.boxes.addEventListener('click', toggleBoxes);
+  tb.info.addEventListener('click', toggleDetails);
+  tb.shot.addEventListener('click', screenshot);
+  tb.rec.addEventListener('click', toggleRecord);
+  tb.boxes.classList.toggle('on', showBoxes);   // 默认是开着框的，按钮初始状态要跟上
+
   window.addEventListener('keydown', (e) => {
     if (e.target && /input|textarea/i.test(e.target.tagName)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'f') toggleFullscreen();
-    if (k === 'b') showBoxes = !showBoxes;
-    if (k === 'i') {
-      details.classList.toggle('show');
-      if (details.classList.contains('show') && lastHeader) {
-        el.dHeader.textContent = JSON.stringify(lastHeader, null, 1);
-      }
-    }
+    if (k === 'b') toggleBoxes();
+    if (k === 'i') toggleDetails();
+  });
+
+  // 关闭页面前把录制收尾，否则最后一段停在内存里，文件永远下不下来
+  window.addEventListener('beforeunload', () => {
+    if (rec && rec.state !== 'inactive') rec.stop();
   });
 
   document.addEventListener('visibilitychange', () => {
