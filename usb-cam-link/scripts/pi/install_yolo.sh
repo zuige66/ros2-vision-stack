@@ -3,7 +3,7 @@
 # 纯预览不需要这一步；要检测框才跑。
 #
 #   bash scripts/pi/install_yolo.sh
-#   bash scripts/pi/install_yolo.sh --mirror tsinghua    # 国内加速
+#   bash scripts/pi/install_yolo.sh --mirror aliyun      # 国内加速
 #
 # 为什么钉死 numpy<2：
 #   Ubuntu 22.04 的 python3-opencv(4.5.4) 是照 numpy 1.x 的 ABI 编的。
@@ -11,13 +11,16 @@
 #   /usr/lib/python3/dist-packages，于是系统的 cv2 一 import 就报
 #   "numpy.core.multiarray failed to import"，节点直接起不来。
 #   ultralytics 自己只要求 numpy>=1.23，1.26 完全够用。
+#
+# 注意 tsinghua：部分 IP 段会被它的 WAF 拦（索引能过、.whl 一律 403），
+# 和 apt 换源时遇到的是同一件事。脚本会在失败后自动换 aliyun 重试。
 set -euo pipefail
 
 MIRROR=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --mirror) MIRROR="${2:-tsinghua}"; shift 2 ;;
-        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+        --mirror) MIRROR="${2:-aliyun}"; shift 2 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "未知参数：$1"; exit 1 ;;
     esac
 done
@@ -29,6 +32,8 @@ case "$MIRROR" in
     aliyun)   PIP_INDEX=(-i https://mirrors.aliyun.com/pypi/simple) ;;
     *) echo "未知镜像：$MIRROR（可选 tsinghua / aliyun）"; exit 1 ;;
 esac
+
+ALIYUN=(-i https://mirrors.aliyun.com/pypi/simple)
 
 ARCH="$(uname -m)"
 if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
@@ -53,9 +58,47 @@ if /usr/bin/python3 -c 'import os, sysconfig; p = sysconfig.get_path("stdlib"); 
     echo "检测到 PEP 668（Ubuntu 24.04+），pip 加 --break-system-packages（仍只装到 ~/.local）"
 fi
 
+echo "==> 检查系统 python3 有没有 pip"
+# 桌面版 Ubuntu 默认不带 python3-pip，只有 pip3 也可能指向别的解释器
+# （PATH 里 3.13 之类），装进去等于没装——所以必须确认是 /usr/bin/python3 的 pip。
+if ! /usr/bin/python3 -m pip --version > /dev/null 2>&1; then
+    echo "  /usr/bin/python3 没有 pip，装一个到 ~/.local（不用 sudo）"
+    if command -v curl > /dev/null 2>&1; then
+        curl -fsSL -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py &&
+            /usr/bin/python3 /tmp/get-pip.py --user
+    else
+        echo "  没有 curl。请手动执行：sudo apt install -y python3-pip" >&2
+        exit 1
+    fi
+fi
+
 echo "==> 安装 numpy<2 + ultralytics（装到 ~/.local，不用 sudo）"
 # 显式用 /usr/bin/python3：PATH 里可能有个别的 3.13，装错解释器等于没装
-/usr/bin/python3 -m pip install "${PIP_FLAGS[@]}" --upgrade "${PIP_INDEX[@]}" "numpy<2" ultralytics
+install_pkgs() {
+    /usr/bin/python3 -m pip install "${PIP_FLAGS[@]}" --upgrade "$@" "numpy<2" ultralytics
+}
+
+# x86 上装 torch 有个坑：PyPI 的默认 wheel 带 CUDA，连带 nvidia-* 一共 2.5GB+，
+# 没有可用 NVIDIA 驱动的机器上纯属浪费。先装 CPU 版把依赖占住，ultralytics
+# 后面就不会再拉 CUDA 版了。
+if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
+    if ! nvidia-smi -L > /dev/null 2>&1; then
+        echo "==> x86 且没有可用的 NVIDIA 驱动：先装 CPU 版 torch（省掉 2.5GB CUDA 依赖）"
+        /usr/bin/python3 -m pip install "${PIP_FLAGS[@]}" --upgrade \
+            --index-url https://download.pytorch.org/whl/cpu torch torchvision ||
+            echo "  CPU 版没装上，继续走默认源（会拉 CUDA 版，慢很多）"
+    fi
+fi
+
+if ! install_pkgs "${PIP_INDEX[@]}"; then
+    echo
+    echo "==> 装失败，换阿里云源重试"
+    if ! install_pkgs "${ALIYUN[@]}"; then
+        echo "两个源都失败。常见原因是清华源在部分 IP 段被 WAF 拦（索引 200、.whl 403），" >&2
+        echo "和 apt 换源时遇到的是同一件事，不是你的网络坏了。" >&2
+        exit 1
+    fi
+fi
 
 echo
 echo "==> 校验导入"

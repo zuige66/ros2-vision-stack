@@ -122,7 +122,8 @@ usb-cam-link/
 │   │   └── 99_check_env.sh            环境自检
 │   ├── tests/
 │   │   ├── ws_check.py                网页协议校验：HTTP/握手/帧格式/JPEG/节奏
-│   │   └── fake_cam.py                合成帧源：棋盘格+帧号+色带，替代摄像头
+│   │   ├── fake_cam.py                合成帧源：棋盘格+帧号+色带，替代摄像头
+│   │   └── pub_image.py               把一张照片当摄像头发（验检测用）
 │   ├── pi/
 │   │   ├── env.sh                     公共环境：按 /opt/ros/* 探测发行版（Humble/Jazzy 通用）
 │   │   ├── install_deps.sh            apt 运行时依赖（aiohttp/opencv/v4l-utils）
@@ -290,11 +291,22 @@ bash ~/usb-cam-link/scripts/wsl/10_run_fake_cam.sh
 **① 装依赖 + 下权重**（一条命令，约 1GB，装到 `~/.local`，不用 sudo）
 
 ```bash
-bash ~/usb-cam-link/scripts/pi/install_yolo.sh --mirror tsinghua
+bash ~/usb-cam-link/scripts/pi/install_yolo.sh --mirror aliyun
 ```
 
 脚本在 x86 上同样能跑（会提示架构，不影响）。它做三件事：先把 `numpy` 钉在 `<2`
 再装 `ultralytics`、校验 import、下 `~/yolov8n.pt`（6MB）。
+
+> 两个已经踩过的坑，脚本里都处理了：
+> **桌面版 Ubuntu 默认没有 `python3-pip`**（`No module named pip`），脚本会用 get-pip
+> 装到 `~/.local`；**清华源在部分 IP 段会 403**（索引 200、`.whl` 被 WAF 拦，
+> 和 apt 换源那次是同一件事），所以用 `--mirror aliyun`，装失败也会自动换源重试。
+> x86 上还会先装 CPU 版 torch，省掉 2.5GB 的 CUDA 依赖。
+>
+> 顺带一个副作用：ultralytics 会把 `opencv-python 4.11` 装进 `~/.local`，
+> 盖住系统那个 4.5.4（`python3 -c "import cv2; print(cv2.__file__)"` 能看到）。
+> 实测网页节点照常跑；万一哪天真报 `libGL` 之类的错，`pip3 uninstall opencv-python`
+> 就退回系统版，不影响检测。
 
 > 为什么钉 `numpy<2`：pip 默认拉 numpy 2.x 装进 `~/.local`，而用户目录优先级高于
 > `/usr/lib/python3/dist-packages`，系统的 `python3-opencv` 是照 numpy 1.x 的 ABI 编的，
@@ -321,6 +333,10 @@ curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 或者 `/health` 里的 `"detector": true`。没生效就看同一条里的 `"detector_error"`，
 它写的是具体原因（没装 ultralytics / 权重路径不对 / 权重文件损坏）。
 
+> 摄像头不在手上也能验：`python3 scripts/tests/pub_image.py docs/images/lan-view.jpg 5`
+> 把一张照片当摄像头发到同一个话题，正常应检出 `laptop`（置信度 0.95 左右）。
+> 它和真摄像头不能同时发，先停采集节点。
+
 **能调的四个参数**（都在 `viewer.yaml`）：
 
 | 参数 | 默认 | 说明 |
@@ -332,9 +348,32 @@ curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 
 **开检测后帧率会降，这是设计如此，不是卡住了**：推理 worker 只取最新一帧、不排队
 （`/health` 里的 `dropped` 就是这个差值），所以页面帧率 = 推理帧率，采集端仍然
-30fps 在跑。yolov8n + 640 的量级：近年台式机 CPU 约 15~30fps，Pi 5 约 5~8fps，
-Pi 4 只有 2~3fps，2014 年前后的老四核（A10-7850K 这一代）估计 10fps 以内（未实测）。
-Pi 上又要框又要流畅，只能降 `imgsz` 或把推理放回 PC（模式 A）。
+30fps 在跑。
+
+实测（A10-7850K，4 线程 CPU，ultralytics 8.4 / torch 2.14 CPU 版）：
+
+| 平台 | `imgsz=640` | `imgsz=416` |
+|---|---|---|
+| A10-7850K（2014 老四核，纯 CPU） | 565 ms → 1.8 fps | 270 ms → 3.6 fps |
+| GTX 1060 6G（要装 CUDA 版 torch） | 约 10 ms → 60 fps（未实测） | — |
+| Pi 5 | 5~8 fps | 10~15 fps |
+| Pi 4 | 2~3 fps | 5 fps 左右 |
+
+验证方式是拿一张笔记本照片喂进话题：`laptop 0.955`、`tv 0.493`，框位置对。
+也就是说链路是通的，**慢是因为 CPU 推理，不是推流**。
+
+> 台式机/笔记本上有独显的话，别用 CPU 版 torch。驱动版本决定 CUDA 版本：
+> `nvidia-smi` 右上角的 `CUDA Version` 是 12.4 就装 cu124：
+>
+> ```bash
+> /usr/bin/python3 -m pip install --user --upgrade torch torchvision \
+>     --index-url https://download.pytorch.org/whl/cu124
+> /usr/bin/python3 -c "import torch; print(torch.cuda.is_available())"   # 要 True
+> ```
+>
+> `viewer.yaml` 不用改，ultralytics 会自动选 GPU。装错版本（比如驱动 550 配 cu128）
+> 会报 `CUDA driver version is insufficient`，换回低一档的 CUDA 索引即可。
+
 
 ## 五、树莓派部署
 
