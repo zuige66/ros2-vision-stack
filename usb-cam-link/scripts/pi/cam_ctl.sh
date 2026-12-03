@@ -1,21 +1,43 @@
 #!/usr/bin/env bash
-# 树莓派上的采集服务控制：状态 / 启停 / 日志 / 设备体检。
+# 树莓派上的服务控制：状态 / 启停 / 日志 / 设备体检 / 局域网地址。
 #
-#   bash scripts/pi/cam_ctl.sh status
-#   bash scripts/pi/cam_ctl.sh start|stop|restart
-#   bash scripts/pi/cam_ctl.sh log        # 跟日志（Ctrl-C 退出）
-#   bash scripts/pi/cam_ctl.sh dev        # 看设备节点与体检结果
+#   bash scripts/pi/cam_ctl.sh status              # 两个服务 + 设备 + 话题 + 端口
+#   bash scripts/pi/cam_ctl.sh start|stop|restart  # 两个服务一起
+#   bash scripts/pi/cam_ctl.sh restart cam-viewer  # 只动一个（usb-cam / cam-viewer）
+#   bash scripts/pi/cam_ctl.sh log [cam-viewer]    # 跟日志（Ctrl-C 退出）
+#   bash scripts/pi/cam_ctl.sh dev                 # 设备节点 + cam_probe 体检
+#   bash scripts/pi/cam_ctl.sh url                 # 局域网能用的访问地址
 set -uo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="${PROJECT:-$HOME/usb-cam-link}"
-UNIT="usb-cam"
 PROBE="$PROJECT/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe"
+UNITS=(usb-cam cam-viewer)
+
+# 只对指定单元执行，没指定就两个都动
+each_unit() {
+    local action="$1" only="${2:-}"
+    local list=("${UNITS[@]}")
+    if [ -n "$only" ]; then
+        list=("$only")
+    fi
+    local unit
+    for unit in "${list[@]}"; do
+        if systemctl --user "$action" "$unit"; then
+            echo "  $unit: $action 完成"
+        else
+            echo "  $unit: $action 失败（journalctl --user -u $unit -n 30）"
+        fi
+    done
+}
 
 case "${1:-status}" in
     status)
         echo "== 服务状态 =="
-        systemctl --user is-active "$UNIT" 2> /dev/null | sed 's/^/  active: /'
-        systemctl --user --no-pager status "$UNIT" 2> /dev/null | head -12 || true
+        for unit in "${UNITS[@]}"; do
+            state="$(systemctl --user is-active "$unit" 2> /dev/null || true)"
+            printf '  %-12s %s\n' "$unit" "${state:-未安装}"
+        done
 
         echo
         echo "== 设备节点 =="
@@ -29,20 +51,32 @@ case "${1:-status}" in
         fi
 
         echo
+        echo "== 网页端口 =="
+        if ss -ltn 2> /dev/null | grep -q ':8000 '; then
+            echo "  8000 在监听"
+            curl -s --max-time 2 http://127.0.0.1:8000/health || echo "  （/health 无响应）"
+            echo
+        else
+            echo "  8000 没有监听（cam-viewer 没起来，或改过端口）"
+        fi
+
+        echo
         echo "== 话题 =="
         if command -v ros2 > /dev/null 2>&1; then
             # 只在当前 shell 有 ROS 环境时才有意义
             timeout 3 ros2 topic hz /image_raw/compressed 2> /dev/null | head -3 || \
                 echo "  （当前 shell 没 source ROS，或节点还没出流）"
         else
-            echo "  （当前 shell 没有 ros2 命令，先 source /opt/ros/humble/setup.bash）"
+            echo "  （当前 shell 没有 ros2 命令，先 source /opt/ros/*/setup.bash）"
         fi
         ;;
 
-    start)   systemctl --user start "$UNIT" && echo "已启动" ;;
-    stop)    systemctl --user stop "$UNIT" && echo "已停止" ;;
-    restart) systemctl --user restart "$UNIT" && echo "已重启" ;;
-    log)     journalctl --user -u "$UNIT" -f ;;
+    start)   each_unit start "${2:-}" ;;
+    stop)    each_unit stop "${2:-}" ;;
+    restart) each_unit restart "${2:-}" ;;
+
+    log)     journalctl --user -u "${2:-usb-cam}" -f ;;
+
     dev)
         ls -l /dev/video* 2> /dev/null || echo "没有 /dev/video*"
         if [ -x "$PROBE" ]; then
@@ -52,8 +86,12 @@ case "${1:-status}" in
             echo "还没编译 cam_probe：bash $PROJECT/scripts/pi/build.sh"
         fi
         ;;
+
+    url)     exec bash "$HERE/net_info.sh" ;;
+
     *)
-        echo "用法：$0 [status|start|stop|restart|log|dev]"
+        echo "用法：$0 [status|start|stop|restart|log|dev|url] [单元名]"
+        echo "  单元名：usb-cam（采集）/ cam-viewer（网页），省略则两个都动"
         exit 1
         ;;
 esac

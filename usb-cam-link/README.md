@@ -112,14 +112,21 @@ usb-cam-link/
 │   │   ├── ws_check.py                网页协议校验：HTTP/握手/帧格式/JPEG/节奏
 │   │   └── fake_cam.py                合成帧源：棋盘格+帧号+色带，替代摄像头
 │   ├── pi/
+│   │   ├── env.sh                     公共环境：按 /opt/ros/* 探测发行版（Humble/Jazzy 通用）
+│   │   ├── install_deps.sh            apt 运行时依赖（aiohttp/opencv/v4l-utils）
+│   │   ├── install_yolo.sh            torch + ultralytics + 权重（numpy 钉 <2）
 │   │   ├── build.sh                   树莓派上编译
-│   │   ├── start_cam.sh               前台手动跑（调试）
-│   │   ├── install_service.sh         装成开机自启（用户级 systemd + linger）
-│   │   ├── vision-cam.service.in      服务模板
-│   │   └── cam_ctl.sh                 status/start/stop/restart/log/dev
+│   │   ├── start_cam.sh               前台手动跑采集（调试）
+│   │   ├── start_viewer.sh            前台手动跑网页（调试）
+│   │   ├── install_service.sh         装两个开机自启服务（用户级 systemd + linger）
+│   │   ├── vision-cam.service.in      采集服务模板
+│   │   ├── vision-viewer.service.in   网页服务模板
+│   │   ├── net_info.sh                局域网访问地址自检（IP/端口/防火墙/自测）
+│   │   └── cam_ctl.sh                 status/start/stop/restart/log/dev/url
 │   └── fetch_model.sh                 下载 yolov8n.pt
 └── docs/
     ├── 设计说明.md                    每个技术取舍的依据（含 V4L2 细节）
+    ├── 树莓派部署.md                   Pi 5 上电即出画面 + 局域网浏览器访问的完整流程
     └── 环境配置清单.md                 版本清单、WSL 与树莓派的差异
 ```
 
@@ -273,29 +280,47 @@ bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh -p model:=$HOME/yolov8n.pt
 
 ## 五、树莓派部署
 
-同一套源码，换到 Pi 上只差编译和自启。
+两种形态，同一套源码：
+
+| 形态 | Pi 上跑什么 | 谁来看 | 适用 |
+|---|---|---|---|
+| **B 一体式**（推荐） | 采集 + 网页 | 局域网任意设备浏览器开 `http://<Pi>:8000` | 演示、交付、日常使用 |
+| A 分离式 | 只采集 | 上位机跑 `cam_viewer`，开 `localhost:8000` | 需要 PC 显卡跑重推理时 |
+
+模式 B 的客户端**零安装**：不用装 ROS、不用装 Python，Win10 打开浏览器就行。
+`viewer.yaml` 里 `bind` 默认就是 `0.0.0.0`，前端用 `location.host` 拼 WebSocket 地址，
+所以异机访问不需要改任何代码。
 
 ```bash
-# 在 Pi 上（Ubuntu 22.04 arm64，ROS 2 Humble）
-git clone <你的仓库> ~/usb-cam-link
-bash ~/usb-cam-link/scripts/wsl/00_install_ros_humble.sh   # 同一个脚本，arm64 也能跑
+# 在 Pi 上（完整流程见 docs/树莓派部署.md）
+git clone https://github.com/zuige66/ros2-vision-stack.git ~/ros2-vision-stack
+ln -sfn ~/ros2-vision-stack/usb-cam-link ~/usb-cam-link
+
+bash ~/usb-cam-link/scripts/wsl/00_install_ros_humble.sh   # 22.04；24.04 用 Jazzy，见文档
+bash ~/usb-cam-link/scripts/pi/install_deps.sh
 bash ~/usb-cam-link/scripts/pi/build.sh
 
-~/usb-cam-link/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe   # 先体检
-bash ~/usb-cam-link/scripts/pi/start_cam.sh                              # 前台试跑
-bash ~/usb-cam-link/scripts/pi/install_service.sh                        # 满意了再装自启
+# 分段验证：设备 → 采集 → 网页 → 本机 /health，全绿再往下
+bash ~/usb-cam-link/scripts/pi/start_cam.sh
+bash ~/usb-cam-link/scripts/pi/start_viewer.sh
+
+# 满意后装自启（采集 + 网页两个服务，带 linger，上电即出流）
+bash ~/usb-cam-link/scripts/pi/install_service.sh
 ```
 
 日常：
 
 ```bash
-bash scripts/pi/cam_ctl.sh status      # 服务状态 + 设备节点 + 话题频率
-bash scripts/pi/cam_ctl.sh log         # 实时日志
-bash scripts/pi/cam_ctl.sh dev         # 设备体检
+bash scripts/pi/cam_ctl.sh status        # 两个服务 + 设备 + 8000 端口 + 话题频率
+bash scripts/pi/cam_ctl.sh log cam-viewer  # 网页节点实时日志
+bash scripts/pi/cam_ctl.sh url           # 局域网该用哪个地址（含防火墙自检）
 ```
 
-树莓派只采集、不推理：Pi 4 跑 YOLOv8n 只有 2~3 fps，Pi 5 也就 5~8 fps，
-推理由浏览器所在的那台机器承担（`cam_viewer` 可以和采集同机，也可以异机）。
+脚本里的 ROS 路径按 `/opt/ros/*` 探测，**没有写死 humble**：Pi 4 + 22.04(Humble) 与
+Pi 5 + 24.04(Jazzy) 都能直接用。
+
+关于推理：Pi 5 跑 YOLOv8n 大约 5~8 fps（imgsz 640），页面帧率就等于推理帧率。
+想要 30fps 带框，只能上 AI 加速卡，或者把推理放回 PC（模式 A）。
 
 ## 六、参数
 
@@ -378,6 +403,7 @@ bash scripts/pi/cam_ctl.sh dev         # 设备体检
 | 文档 | 内容 |
 |---|---|
 | [`docs/设计说明.md`](docs/设计说明.md) | V4L2 八步细节、每条取舍的实测依据、与参考项目的差异 |
+| [`docs/树莓派部署.md`](docs/树莓派部署.md) | Pi 5 上电即出画面、局域网浏览器访问、自启与排错 |
 | [`docs/环境配置清单.md`](docs/环境配置清单.md) | 版本清单、WSL 与树莓派的配置差异、启动命令 |
 | [`docs/验收记录.md`](docs/验收记录.md) | 每条怎么验、看到什么算过；含不通过项与复现命令 |
 | [`docs/常用命令.md`](docs/常用命令.md) | **日常只用这一页**：编译/体检/运行/抓帧/对焦/诊断的现成命令 |

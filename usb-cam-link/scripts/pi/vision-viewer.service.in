@@ -1,0 +1,33 @@
+[Unit]
+# 树莓派端网页推流节点（用户级 systemd 服务）
+# @PROJECT@ / @HOME@ / @ROS_SETUP@ / @ROS_LOCALHOST_ONLY@ 由 install_service.sh 安装时替换
+Description=cam_viewer - 订阅 JPEG 话题，HTTP + WebSocket 推流到浏览器
+Documentation=file://@PROJECT@/docs/树莓派部署.md
+After=network-online.target usb-cam.service
+Wants=network-online.target usb-cam.service
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT@/ros2_ws
+Environment=ROS_DOMAIN_ID=0
+Environment=ROS_LOCALHOST_ONLY=@ROS_LOCALHOST_ONLY@
+# 监听地址来自 viewer.yaml 的 bind（默认 0.0.0.0），这里不要覆盖，
+# 否则"局域网能不能看"这个问题会变成两处配置互相打架。
+
+# 直接 exec 安装目录里的可执行文件，不用 `ros2 run`：
+# ros2 run 内部是 subprocess.Popen 再转发信号，多一层壳；直接 exec 才是
+# 单进程，systemctl stop 时不会留下占着 8000 端口的孤儿。
+ExecStart=/bin/bash -c 'source @ROS_SETUP@ && source @PROJECT@/ros2_ws/install/setup.bash && exec @PROJECT@/ros2_ws/install/cam_viewer/lib/cam_viewer/viewer_node --ros-args --params-file @PROJECT@/ros2_ws/install/cam_viewer/share/cam_viewer/config/viewer.yaml'
+
+# 采集端还没出流时 viewer 也能正常启动（页面显示"等待第一帧"），
+# 所以这里的重启只兜真崩溃：端口被占、aiohttp 起不来之类。
+Restart=always
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,8 +1,8 @@
 [Unit]
 # 树莓派端采集节点（用户级 systemd 服务）
-# @PROJECT@ / @HOME@ 由 scripts/pi/install_service.sh 在安装时替换
+# @PROJECT@ / @HOME@ / @ROS_SETUP@ / @ROS_LOCALHOST_ONLY@ 由 install_service.sh 安装时替换
 Description=usb_cam - USB 摄像头 V4L2 采集节点
-Documentation=file://@PROJECT@/README.md
+Documentation=file://@PROJECT@/docs/树莓派部署.md
 After=network-online.target
 Wants=network-online.target
 
@@ -10,11 +10,15 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=@PROJECT@/ros2_ws
 Environment=ROS_DOMAIN_ID=0
+# 1 = DDS 只在 lo 上发现（采集与网页同机时的默认值）。
+# 这样 Wi-Fi 上一个 ROS 组播包都不会有：延迟更稳，也不会被防火墙拦。
+# 要让上位机直接 ros2 topic echo 订阅，install_service.sh 加 --dds-lan 重装。
+Environment=ROS_LOCALHOST_ONLY=@ROS_LOCALHOST_ONLY@
 
 # 用 bash 载入 ROS 环境，但一定要 exec：让 usb_cam_node 成为主进程。
 # 如果写成 "source ... && usb_cam_node"，systemd 停服务时杀掉的是 bash，
 # 节点会变成孤儿进程继续占用 /dev/video0，下次启动就报 Device or resource busy。
-ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && source @PROJECT@/ros2_ws/install/setup.bash && exec @PROJECT@/ros2_ws/install/usb_cam_link/lib/usb_cam_link/usb_cam_node --ros-args --params-file @PROJECT@/ros2_ws/install/usb_cam_link/share/usb_cam_link/config/cam.yaml'
+ExecStart=/bin/bash -c 'source @ROS_SETUP@ && source @PROJECT@/ros2_ws/install/setup.bash && exec @PROJECT@/ros2_ws/install/usb_cam_link/lib/usb_cam_link/usb_cam_node --ros-args --params-file @PROJECT@/ros2_ws/install/usb_cam_link/share/usb_cam_link/config/cam.yaml'
 
 # 摄像头偶尔枚举慢或 USB 掉线，失败就重连；60 秒内超过 5 次则停手，避免刷爆日志
 Restart=always
