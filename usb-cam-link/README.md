@@ -4,8 +4,20 @@
 
 **USB 摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble → WebSocket → 浏览器 canvas**
 
-面向 Ubuntu 22.04，开发在 WSL2，最终跑在树莓派上。
+面向 Ubuntu 22.04，开发在 WSL2，也可直接跑在原生 Ubuntu（本文档的实拍就是这样跑的），
+最终部署到树莓派。
 不写内核模块，用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
+
+## 实际效果
+
+| 图一 · 本机（Ubuntu 台式机） | 图二 · 局域网另一台电脑 |
+|---|---|
+| <img src="docs/images/local-view.jpg" width="440" alt="本机浏览器里的画面"> | <img src="docs/images/lan-view.jpg" width="440" alt="局域网笔记本访问同一路流"> |
+| `http://localhost:8000`，摄像头对着房间 | 笔记本打开 `http://10.44.213.201:8000`，**客户端零安装** |
+
+图二是实拍：左边显示器是采集/网页节点的日志，右边笔记本浏览器里是同一路画面。
+两台机器只共用同一个 Wi-Fi，笔记本上没装 ROS、没装 Python、没装任何插件，
+打开浏览器就是实时画面——这就是模式 B（一体式）要交付的形态。
 
 ---
 
@@ -125,8 +137,11 @@ usb-cam-link/
 │   │   └── cam_ctl.sh                 status/start/stop/restart/log/dev/url
 │   └── fetch_model.sh                 下载 yolov8n.pt
 └── docs/
+    ├── images/                        README 用的两张实拍/截图
     ├── 设计说明.md                    每个技术取舍的依据（含 V4L2 细节）
     ├── 树莓派部署.md                   Pi 5 上电即出画面 + 局域网浏览器访问的完整流程
+    ├── 常用命令.md                    按场景查的命令清单（含"看本机 IP / 异机访问"）
+    ├── 验收记录.md                    每轮实测的数据留档
     └── 环境配置清单.md                 版本清单、WSL 与树莓派的差异
 ```
 
@@ -268,15 +283,58 @@ bash ~/usb-cam-link/scripts/wsl/10_run_fake_cam.sh
 
 > 合成源**不要和采集节点同时跑**：同一个话题两个发布者，画面会来回跳。
 
-想同时开检测：
+### 第 6 步：开 YOLO 检测（可选）
+
+检测是**可选模块**，不装也完全能跑，只是不画框。开它三步：
+
+**① 装依赖 + 下权重**（一条命令，约 1GB，装到 `~/.local`，不用 sudo）
 
 ```bash
-bash scripts/fetch_model.sh          # 下 yolov8n.pt（约 6MB）
-pip3 install --user ultralytics      # 只用 CPU 也够
-bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh -p model:=$HOME/yolov8n.pt
+bash ~/usb-cam-link/scripts/pi/install_yolo.sh --mirror tsinghua
 ```
 
-不装 ultralytics 也完全能跑，只是不画框——检测是可选降级模块。
+脚本在 x86 上同样能跑（会提示架构，不影响）。它做三件事：先把 `numpy` 钉在 `<2`
+再装 `ultralytics`、校验 import、下 `~/yolov8n.pt`（6MB）。
+
+> 为什么钉 `numpy<2`：pip 默认拉 numpy 2.x 装进 `~/.local`，而用户目录优先级高于
+> `/usr/lib/python3/dist-packages`，系统的 `python3-opencv` 是照 numpy 1.x 的 ABI 编的，
+> 一 import 就报 `numpy.core.multiarray failed to import`，节点直接起不来。
+
+**② 告诉节点权重在哪**：改 `ros2_ws/src/cam_viewer/config/viewer.yaml`
+
+```yaml
+    model: "/home/zuige/yolov8n.pt"   # 空字符串 = 纯预览，不画框
+```
+
+改完要重新 build 一次（`colcon build --packages-select cam_viewer`，或用
+`01_sync_build.sh`），因为节点读的是 `install/` 下那份。只想临时试：
+不改文件，启动时传参 `-p model:=$HOME/yolov8n.pt`。
+
+**③ 重启网页节点**，浏览器刷新就能看到框
+
+```bash
+bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh
+curl -s localhost:8000/health    # "detector":true 就是权重加载成功
+```
+
+确认生效不用盯画面，看两处：HUD 的 `det` 变成开、`推理` 后面出现毫秒数；
+或者 `/health` 里的 `"detector": true`。没生效就看同一条里的 `"detector_error"`，
+它写的是具体原因（没装 ultralytics / 权重路径不对 / 权重文件损坏）。
+
+**能调的四个参数**（都在 `viewer.yaml`）：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `imgsz` | 640 | 推理输入边长。想快就 480 / 416，精度掉一点 |
+| `conf` | 0.4 | 低于它的框不画。误检多提到 0.5，漏检多降到 0.3 |
+| `classes_csv` | 空 | 只检某几类：`"0"` 只检人，`"0,2,3"` 人/车/摩托。留空 = COCO 80 类全检 |
+| `threads` | 4 | torch 线程数，按物理核给 |
+
+**开检测后帧率会降，这是设计如此，不是卡住了**：推理 worker 只取最新一帧、不排队
+（`/health` 里的 `dropped` 就是这个差值），所以页面帧率 = 推理帧率，采集端仍然
+30fps 在跑。yolov8n + 640 的量级：近年台式机 CPU 约 15~30fps，Pi 5 约 5~8fps，
+Pi 4 只有 2~3fps，2014 年前后的老四核（A10-7850K 这一代）估计 10fps 以内（未实测）。
+Pi 上又要框又要流畅，只能降 `imgsz` 或把推理放回 PC（模式 A）。
 
 ## 五、树莓派部署
 

@@ -13,15 +13,21 @@ if [ -f "$DEST" ]; then
     exit 0
 fi
 
-# 仓库不放二进制；直连 GitHub 慢的时候自动走镜像
+# 仓库不放二进制。直连优先、镜像兜底：
+# 反过来（镜像优先）在镜像挂掉时最难受——每个源都要干等 180 秒才换下一个，
+# 实测 ghproxy.net 已经连不上，一个 --max-time 180 就把整条命令卡死。
 URLS=(
-    "https://ghproxy.net/https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
     "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
+    "https://gh-proxy.com/https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
+    "https://ghfast.top/https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
 )
 
 for u in "${URLS[@]}"; do
     echo "下载：$u"
-    if curl -fL --connect-timeout 10 --max-time 180 -o "$DEST.part" "$u"; then
+    # --speed-limit/--speed-time：20 秒内平均不到 1KB/s 就主动断开换源，
+    # 避免"连上了但几乎不动"的源把超时耗满。
+    if curl -fL --connect-timeout 8 --max-time 90 \
+        --speed-limit 1024 --speed-time 20 -o "$DEST.part" "$u"; then
         size=$(stat -c %s "$DEST.part" 2> /dev/null || echo 0)
         # .pt 是 zip 容器：开头必须是 PK，且大小不该明显偏小
         if [ "$size" -gt 5000000 ] && [ "$(head -c 2 "$DEST.part")" = "PK" ]; then
