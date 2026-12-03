@@ -106,6 +106,7 @@ usb-cam-link/
 │   │   ├── 07_pick_apt_mirror.sh      实测七镜像挑能下 .deb 的源（403 时用它）
 │   │   ├── 08_diag_pipeline.sh        链路体检：真实 V4L2 吞吐 / ROS 侧是否通
 │   │   ├── 10_run_fake_cam.sh         起合成帧源（没摄像头/坏帧时验链路）
+│   │   ├── 11_focus_check.py          实时对焦评分：调镜头时看数字，不靠眼睛
 │   │   └── 99_check_env.sh            环境自检
 │   ├── tests/
 │   │   ├── ws_check.py                网页协议校验：HTTP/握手/帧格式/JPEG/节奏
@@ -348,6 +349,7 @@ bash scripts/pi/cam_ctl.sh dev         # 设备体检
 | 想确认「ROS 2 → 网页」本身没问题 | 摄像头可能才是问题源，但没法定 | 换成合成源：`bash scripts/wsl/10_run_fake_cam.sh`，画面是棋盘格+帧号，全绿说明链路没问题 |
 | 画面撕裂成彩条、下半部糊成色块 | **坏帧**：等时传输丢字节。WSL 走 usbip 时内核常**不置** `V4L2_BUF_FLAG_ERROR`，坏数据照样被当成好帧交上来（实测 5 帧坏 3 帧，`FF D9` 的 `FF` 都丢了） | 节点已加 SOI/EOI 结构校验，坏帧直接丢弃并计入 `坏帧 N`；`v4l2-ctl --stream-to` 直抓可确认责任方；根治只能上真实 USB 口 |
 | 日志报 `@30.0fps` 但统计只有 10fps 左右 | `@30.0fps` 是 `VIDIOC_G_PARM` 的**回读**，只代表驱动答应了；真实吞吐要数帧 | `bash scripts/wsl/08_diag_pipeline.sh`（先停采集节点），逐个格式掐秒表 |
+| 画面整体糊、全画面找不到一处锐利边缘（不是色块、不是撕裂） | **光学问题**，与链路无关。用 `11_focus_check.py` 或网页上的「清晰度」打分确认（个位数=完全没焦）。常见三种：镜头保护膜没撕、定焦模组对焦距离太近（拉到 1 米外再看）、模组本身失焦 | `python3 scripts/wsl/11_focus_check.py` 边调边看分数；单帧只有 30~40 KB 也是同一件事的旁证 |
 | 有画面但不画框 | 没装 ultralytics / 权重路径不对 | 看 `cam_viewer` 启动日志的 warn |
 | `_ARRAY_API not found`、`numpy` 报错 | numpy 被顶到 2.x | `pip3 install "numpy<2" --force-reinstall` |
 | `import cv2` 失败 | 混装了 apt 与 pip 两套 OpenCV | 只留 apt 的 `python3-opencv`，卸掉 pip 的 `opencv-python` |
@@ -378,6 +380,7 @@ bash scripts/pi/cam_ctl.sh dev         # 设备体检
 | [`docs/设计说明.md`](docs/设计说明.md) | V4L2 八步细节、每条取舍的实测依据、与参考项目的差异 |
 | [`docs/环境配置清单.md`](docs/环境配置清单.md) | 版本清单、WSL 与树莓派的配置差异、启动命令 |
 | [`docs/验收记录.md`](docs/验收记录.md) | 每条怎么验、看到什么算过；含不通过项与复现命令 |
+| [`docs/常用命令.md`](docs/常用命令.md) | **日常只用这一页**：编译/体检/运行/抓帧/对焦/诊断的现成命令 |
 
 ## 十、参考
 

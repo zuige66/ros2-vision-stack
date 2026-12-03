@@ -14,6 +14,7 @@
     --accent: #3fb950;
     --warn: #d29922;
     --bad: #f85149;
+    --info: #58a6ff;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -38,7 +39,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 12px 20px;
+    padding: 10px 18px;
     border-bottom: 1px solid var(--line);
     background: linear-gradient(180deg, #10141a, #0a0c10);
     flex-wrap: wrap;
@@ -51,6 +52,7 @@
     background: var(--bad);
     box-shadow: 0 0 0 0 rgba(248, 81, 73, .6);
     transition: background .2s;
+    flex: none;
   }
   .dot.on {
     background: var(--accent);
@@ -72,15 +74,16 @@
     font-size: 12px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
   }
 
-  .stats { display: flex; gap: 8px; flex-wrap: wrap; }
+  .stats { display: flex; gap: 6px; flex-wrap: wrap; }
 
   .chip {
     display: flex;
     align-items: baseline;
     gap: 5px;
-    padding: 5px 10px;
+    padding: 4px 9px;
     border: 1px solid var(--line);
     border-radius: 7px;
     background: var(--panel);
@@ -96,6 +99,8 @@
     font-family: ui-monospace, "SF Mono", Consolas, monospace;
   }
   .chip.warn b { color: var(--warn); }
+  .chip.good b { color: var(--accent); }
+  .chip.bad  b { color: var(--bad); }
   .chip.off { opacity: .45; }
 
   main {
@@ -103,7 +108,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px;
+    padding: 14px;
     min-height: 0;
     background:
       radial-gradient(1200px 600px at 50% -10%, #141a22 0%, transparent 70%),
@@ -137,16 +142,48 @@
   .overlay.hide { opacity: 0; }
   .overlay .big { font-size: 15px; color: var(--text); }
 
+  /* 详情面板：按 I 开合。放着原始 header 和 /health，排查时不用开终端 */
+  .details {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    max-width: min(520px, 60vw);
+    max-height: 46vh;
+    overflow: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: rgba(10, 12, 16, .88);
+    backdrop-filter: blur(6px);
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--muted);
+    display: none;
+  }
+  .details.show { display: block; }
+  .details h2 {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--info);
+    letter-spacing: .04em;
+    margin-bottom: 4px;
+    font-family: inherit;
+  }
+  .details pre { white-space: pre-wrap; word-break: break-all; }
+  .details .sec + .sec { margin-top: 10px; }
+
   footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 10px 20px;
+    gap: 14px;
+    padding: 8px 18px;
     border-top: 1px solid var(--line);
     font-size: 11px;
     color: var(--muted);
     flex-wrap: wrap;
+    font-variant-numeric: tabular-nums;
   }
   footer kbd {
     padding: 1px 5px;
@@ -157,10 +194,20 @@
     font-size: 10px;
     color: var(--text);
   }
+  footer .status { display: flex; gap: 12px; flex-wrap: wrap; }
+  footer .status span b {
+    color: var(--text);
+    font-weight: 600;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  footer .status .bad b { color: var(--bad); }
+  footer .status .warn b { color: var(--warn); }
+  footer .status .good b { color: var(--accent); }
 
-  @media (max-width: 720px) {
+  @media (max-width: 860px) {
     .brand span.sub { display: none; }
-    header { padding: 10px 12px; }
+    header { padding: 8px 12px; }
+    footer .status span.opt { display: none; }
   }
 </style>
 </head>
@@ -174,8 +221,11 @@
     </div>
     <div class="stats">
       <div class="chip"><label>渲染</label><b id="s-fps">--</b>fps</div>
-      <div class="chip" id="c-infer"><label>推理</label><b id="s-infer">--</b>ms</div>
       <div class="chip"><label>端到端</label><b id="s-lat">--</b>ms</div>
+      <div class="chip"><label>码率</label><b id="s-rate">--</b>Mbps</div>
+      <div class="chip"><label>帧</label><b id="s-size">--</b>KB</div>
+      <div class="chip" id="c-sharp"><label>清晰度</label><b id="s-sharp">--</b></div>
+      <div class="chip" id="c-infer"><label>推理</label><b id="s-infer">--</b>ms</div>
       <div class="chip" id="c-obj"><label>目标</label><b id="s-obj">--</b></div>
       <div class="chip" id="c-drop"><label>丢帧</label><b id="s-drop">0</b></div>
     </div>
@@ -187,11 +237,28 @@
       <div class="big">等待摄像头画面</div>
       <div id="ov-sub">正在连接采集节点…</div>
     </div>
+    <div class="details" id="details">
+      <div class="sec">
+        <h2>当前帧 header</h2>
+        <pre id="d-header">--</pre>
+      </div>
+      <div class="sec">
+        <h2>/health（服务端）</h2>
+        <pre id="d-health">--</pre>
+      </div>
+    </div>
   </main>
 
   <footer>
-    <span id="hint">点击画面可全屏 · <kbd>F</kbd> 全屏 · <kbd>B</kbd> 显示/隐藏检测框</span>
-    <span id="proto">协议：[4B头长度][JSON][JPEG]</span>
+    <span id="hint"><kbd>F</kbd> 全屏 · <kbd>B</kbd> 检测框 · <kbd>I</kbd> 详情</span>
+    <div class="status">
+      <span class="opt">话题 <b id="f-topic">--</b></span>
+      <span class="opt">检测器 <b id="f-det">--</b></span>
+      <span>收/发 <b id="f-frames">--</b></span>
+      <span>服务端丢弃 <b id="f-sdrop">--</b></span>
+      <span>连接 <b id="f-uptime">--</b></span>
+      <span class="opt">协议 <b>[4B][JSON][JPEG]</b></span>
+    </div>
   </footer>
 </div>
 
@@ -205,16 +272,28 @@
   const ovBig = overlay.querySelector('.big');
   const ovSub = document.getElementById('ov-sub');
   const dot = document.getElementById('dot');
+  const details = document.getElementById('details');
 
   const el = {
     fps: document.getElementById('s-fps'),
     infer: document.getElementById('s-infer'),
     lat: document.getElementById('s-lat'),
+    rate: document.getElementById('s-rate'),
+    size: document.getElementById('s-size'),
+    sharp: document.getElementById('s-sharp'),
     obj: document.getElementById('s-obj'),
     drop: document.getElementById('s-drop'),
     res: document.getElementById('res'),
     cInfer: document.getElementById('c-infer'),
     cObj: document.getElementById('c-obj'),
+    cSharp: document.getElementById('c-sharp'),
+    dHeader: document.getElementById('d-header'),
+    dHealth: document.getElementById('d-health'),
+    fTopic: document.getElementById('f-topic'),
+    fDet: document.getElementById('f-det'),
+    fFrames: document.getElementById('f-frames'),
+    fSdrop: document.getElementById('f-sdrop'),
+    fUptime: document.getElementById('f-uptime'),
   };
 
   let ws = null;
@@ -225,6 +304,70 @@
   let lastW = 0, lastH = 0;
   let drawn = [];          // 最近一秒内绘制完成的时刻
   let lastFrameAt = 0;     // 上一帧绘制成功的时刻，用于判"画面停了"
+  let lastHeader = null;
+  let connectedAt = 0;
+  let bytesWindow = [];    // {t, bytes}，算码率用
+
+  // ---- 清晰度（Laplacian 方差）----------------------------------------
+  // 和 scripts/wsl/11_focus_check.py 用同一个指标、同一种取样（中心 50%、原分辨率），
+  // 所以两边数字可以直接对比。定焦模组对不上焦时，这个数会掉到个位数。
+  // 开销：每 500ms 最多算一次，一次约 23 万像素，3~6ms，可以忽略。
+  let sharpScore = -1;
+  let sharpAt = 0;
+
+  function measureSharpness(now) {
+    if (now - sharpAt < 500) return;
+    sharpAt = now;
+    const w = canvas.width, h = canvas.height;
+    if (!w || !h) return;
+
+    const rw = Math.round(w * 0.5), rh = Math.round(h * 0.5);
+    const x0 = Math.round((w - rw) / 2), y0 = Math.round((h - rh) / 2);
+
+    let img;
+    try {
+      img = ctx.getImageData(x0, y0, rw, rh);
+    } catch (e) {
+      return;   // 画布被跨域内容污染时会抛，宁可不算也不要中断推流
+    }
+    const d = img.data;
+
+    let sum = 0, sum2 = 0, n = 0;
+    const row = rw;
+    // 逐像素算 4 邻域拉普拉斯再取方差，等价于 cv2.Laplacian(ksize=1).var()。
+    // 灰度在这里内联算，省掉一次整幅遍历。
+    for (let y = 1; y < rh - 1; y++) {
+      const base = y * row;
+      for (let x = 1; x < rw - 1; x++) {
+        const p = (base + x) * 4;
+        const c = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+        const l = (base + x - 1) * 4;
+        const r = (base + x + 1) * 4;
+        const u = (base - row + x) * 4;
+        const dn = (base + row + x) * 4;
+        const cl = 0.299 * d[l] + 0.587 * d[l + 1] + 0.114 * d[l + 2];
+        const cr = 0.299 * d[r] + 0.587 * d[r + 1] + 0.114 * d[r + 2];
+        const cu = 0.299 * d[u] + 0.587 * d[u + 1] + 0.114 * d[u + 2];
+        const cd = 0.299 * d[dn] + 0.587 * d[dn + 1] + 0.114 * d[dn + 2];
+        const lap = 4 * c - cl - cr - cu - cd;
+        sum += lap;
+        sum2 += lap * lap;
+        n++;
+      }
+    }
+    if (n > 0) {
+      const mean = sum / n;
+      sharpScore = sum2 / n - mean * mean;
+    }
+  }
+
+  function sharpLabel(s) {
+    // 阈值对齐 11_focus_check.py 的判读表
+    if (s < 20) return ['没焦', 'bad'];
+    if (s < 80) return ['偏软', 'warn'];
+    if (s < 200) return ['可用', ''];
+    return ['合焦', 'good'];
+  }
 
   // 每个类别一个稳定颜色：同一个 id 每次刷新都是同一个色，便于肉眼跟踪
   function colorOf(cls) {
@@ -244,6 +387,7 @@
 
     ws.onopen = () => {
       retry = 600;
+      connectedAt = performance.now();
       setConnected(true);
       ovSub.textContent = '已连接，等待第一帧…';
     };
@@ -288,8 +432,10 @@
         drawBoxes(header.dets, lastW, lastH);
       }
 
-      updateStats(header);
-      lastFrameAt = performance.now();
+      const now = performance.now();
+      measureSharpness(now);
+      updateStats(header, now);
+      lastFrameAt = now;
       ovBig.textContent = '等待摄像头画面';
       overlay.classList.add('hide');
     } catch (err) {
@@ -343,10 +489,25 @@
       .join(' ');
   }
 
-  function updateStats(header) {
-    drawn.push(performance.now());
-    while (drawn.length && performance.now() - drawn[0] > 1000) drawn.shift();
+  function updateStats(header, now) {
+    lastHeader = header;
+
+    drawn.push(now);
+    while (drawn.length && now - drawn[0] > 1000) drawn.shift();
     el.fps.textContent = drawn.length.toFixed(0);
+
+    // 码率按"最近一秒实际收到的字节"算，而不是 帧大小×帧率：
+    // 帧率掉的瞬间后者会虚高，前者才是真实链路吞吐。
+    if (header.bytes) {
+      bytesWindow.push({ t: now, n: header.bytes });
+      while (bytesWindow.length && now - bytesWindow[0].t > 1000) bytesWindow.shift();
+      let total = 0;
+      for (const s of bytesWindow) total += s.n;
+      if (bytesWindow.length > 1) {
+        el.rate.textContent = (total * 8 / 1e6).toFixed(2);
+      }
+      el.size.textContent = (header.bytes / 1024).toFixed(1);
+    }
 
     el.infer.textContent = header.det ? header.infer_ms.toFixed(1) : '--';
     el.cInfer.classList.toggle('off', !header.det);
@@ -357,6 +518,59 @@
     el.cObj.classList.toggle('off', !header.det);
 
     el.res.textContent = `${lastW}x${lastH}`;
+
+    if (sharpScore >= 0) {
+      const [label, cls] = sharpLabel(sharpScore);
+      el.sharp.textContent = `${label} ${sharpScore.toFixed(0)}`;
+      el.cSharp.classList.remove('bad', 'warn', 'good');
+      if (cls) el.cSharp.classList.add(cls);
+      el.cSharp.title = '中心 50% 区域的 Laplacian 方差。<20 完全没焦，80~200 可用，>200 合焦。'
+        + '（与 11_focus_check.py 同口径）';
+    }
+
+    if (details.classList.contains('show')) {
+      el.dHeader.textContent = JSON.stringify(header, null, 1);
+    }
+  }
+
+  // ---- /health 轮询：拿服务端视角的收/发帧与检测器状态 ----------------
+  async function pollHealth() {
+    try {
+      const r = await fetch('/health', { cache: 'no-store' });
+      const h = await r.json();
+      el.fTopic.textContent = h.topic || '--';
+      el.fFrames.textContent = `${h.frames_in}/${h.frames_out}`;
+
+      // 服务端丢弃 = 收到的帧数 - 推出去的帧数。worker 只取最新一帧，
+      // 所以这个差值就是"被合并掉的帧"，涨得快说明处理跟不上采集。
+      const sdrop = Math.max(0, (h.frames_in || 0) - (h.frames_out || 0));
+      el.fSdrop.textContent = sdrop;
+      el.fSdrop.parentElement.classList.toggle('warn', sdrop > 30);
+
+      if (h.detector_error) {
+        el.fDet.textContent = '错误';
+        el.fDet.parentElement.className = 'bad';
+        el.fDet.title = h.detector_error;
+      } else {
+        el.fDet.textContent = h.detector ? '已启用' : '未启用';
+        el.fDet.parentElement.className = h.detector ? 'good' : '';
+      }
+
+      if (connectedAt) {
+        const s = Math.floor((performance.now() - connectedAt) / 1000);
+        el.fUptime.textContent = s < 60
+          ? `${s}s`
+          : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
+      }
+
+      if (details.classList.contains('show')) {
+        el.dHealth.textContent = JSON.stringify(h, null, 1);
+      }
+    } catch (e) {
+      el.fFrames.textContent = '--';
+      el.fDet.textContent = '断开';
+      el.fDet.parentElement.className = 'bad';
+    }
   }
 
   function toggleFullscreen() {
@@ -370,13 +584,25 @@
   canvas.addEventListener('click', toggleFullscreen);
 
   window.addEventListener('keydown', (e) => {
+    if (e.target && /input|textarea/i.test(e.target.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === 'f') toggleFullscreen();
     if (k === 'b') showBoxes = !showBoxes;
+    if (k === 'i') {
+      details.classList.toggle('show');
+      if (details.classList.contains('show') && lastHeader) {
+        el.dHeader.textContent = JSON.stringify(lastHeader, null, 1);
+      }
+    }
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { drawn = []; dropped = 0; el.drop.textContent = 0; }
+    if (!document.hidden) {
+      drawn = [];
+      bytesWindow = [];
+      dropped = 0;
+      el.drop.textContent = 0;
+    }
   });
 
   // 断流看门狗：遮罩只在 onFrame 成功时隐藏，一旦采集中断/掉线，画面会
@@ -393,6 +619,9 @@
       overlay.classList.remove('hide');
     }
   }, 500);
+
+  setInterval(pollHealth, 2000);
+  pollHealth();
 
   setConnected(false, '正在连接采集节点…');
   connect();

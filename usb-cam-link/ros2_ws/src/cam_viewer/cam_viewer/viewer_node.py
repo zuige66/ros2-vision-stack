@@ -94,6 +94,7 @@ class ViewerNode(Node):
         self._frames_out = 0
         self._infer_ms = 0.0
         self._push_times = []
+        self._t0 = time.time()
 
         # BEST_EFFORT + depth 1：和发布端保持一致，只留最新一帧。
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -249,6 +250,10 @@ class ViewerNode(Node):
             header = {
                 'w': w,
                 'h': h,
+                # 单帧字节数：前端用它算真实码率和 JPEG 体积。
+                # 同一个 720p 场景，37KB 和 200KB 的区别基本就是"糊"与"清楚"，
+                # 这是不看画面也能判断画面质量的一个硬指标。
+                'bytes': len(jpeg),
                 'det': self._model is not None,
                 'dets': dets,
                 'infer_ms': round(infer_ms, 2),
@@ -294,6 +299,12 @@ class ViewerNode(Node):
                 'detector': self._model is not None,
                 'detector_error': self._detector_error,
                 'topic': self.topic,
+                # 前端用它显示"服务端丢弃"：worker 只取最新一帧，
+                # frames_in - frames_out 就是被合并掉的帧数。
+                'dropped': max(0, self._frames_in - self._frames_out),
+                'uptime_s': round(time.time() - self._t0, 1),
+                'bind': self.bind,
+                'port': self.port,
             }
 
     def shutdown(self):
