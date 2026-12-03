@@ -471,6 +471,8 @@
   let drawn = [];          // 最近一秒内绘制完成的时刻
   let lastFrameAt = 0;     // 上一帧绘制成功的时刻，用于判"画面停了"
   let lastHeader = null;
+  let lastHealth = null;      // 服务端视角：检测器到底有没有加载
+  let noDetHintUntil = 0;     // 点了"检测框"但服务端没开检测时，短暂在画面上提示
   let connectedAt = 0;
   let bytesWindow = [];    // {t, bytes}，算码率用
 
@@ -597,6 +599,9 @@
       if (showBoxes && header.dets && header.dets.length) {
         drawBoxes(header.dets, lastW, lastH);
       }
+      // 点了"检测框"却发现没框，八成是服务端没加载权重，不是按钮坏了。
+      // 在画面上直接说清楚，比让人去翻 /health 快。
+      if (showBoxes && performance.now() < noDetHintUntil) noDetBadge();
 
       const now = performance.now();
       measureSharpness(now);
@@ -640,6 +645,22 @@
       ctx.fillStyle = '#0a0c10';   // 亮色块上用深字，保证可读
       ctx.fillText(label, x + pad, ly + pad);
     }
+  }
+
+  // 画在画布右上角，所以截图里也会带上——看到图的人不会误以为"这画面本来就没东西"。
+  function noDetBadge() {
+    const fs = Math.max(12, Math.round(canvas.width * 0.016));
+    const text = '服务端未启用检测';
+    const pad = Math.round(fs * 0.5);
+    ctx.font = `600 ${fs}px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textBaseline = 'top';
+    const tw = ctx.measureText(text).width;
+    const x = canvas.width - tw - pad * 2 - 14;
+    const y = 14;
+    ctx.fillStyle = 'rgba(8,10,14,.72)';
+    ctx.fillRect(x, y, tw + pad * 2, fs + pad * 2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(text, x + pad, y + pad);
   }
 
   // 分类统计单独算：以前是在 drawBoxes 里写进 #s-obj，随后 updateStats 又用
@@ -710,6 +731,7 @@
     try {
       const r = await fetch('/health', { cache: 'no-store' });
       const h = await r.json();
+      lastHealth = h;
       el.fTopic.textContent = h.topic || '--';
       el.fFrames.textContent = `${h.frames_in}/${h.frames_out}`;
 
@@ -725,7 +747,8 @@
         el.fDet.title = h.detector_error;
       } else {
         el.fDet.textContent = h.detector ? '已启用' : '未启用';
-        el.fDet.parentElement.className = h.detector ? 'good' : '';
+        // 未启用用黄色而不是默认灰：灰度太容易被忽略，用户会以为"框点了没反应"
+        el.fDet.parentElement.className = h.detector ? 'good' : 'warn';
       }
 
       if (connectedAt) {
@@ -790,7 +813,20 @@
   function toggleBoxes() {
     showBoxes = !showBoxes;
     tb.boxes.classList.toggle('on', showBoxes);
-    toast(showBoxes ? '检测框：显示' : '检测框：隐藏');
+    if (!showBoxes) { toast('检测框：隐藏'); return; }
+
+    // 打开框时先问服务端：没加载权重的话，开关再多次也不会有框。
+    // 这时候说"已显示"是误导，直接给原因。
+    if (lastHealth && !lastHealth.detector) {
+      noDetHintUntil = performance.now() + 6000;
+      toast(
+        lastHealth.detector_error
+          ? `检测器未启用：${lastHealth.detector_error}`
+          : '服务端未加载检测模型，重启时加 -p model:=<权重路径>',
+        true);
+      return;
+    }
+    toast('检测框：显示');
   }
 
   function toggleDetails() {

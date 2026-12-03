@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 树莓派上手动前台启动网页节点（调试用）。
 #
-#   bash scripts/pi/start_viewer.sh
-#   bash scripts/pi/start_viewer.sh -p model:=$HOME/yolov8n.pt
+#   bash scripts/pi/start_viewer.sh                 # 纯预览，不检测
+#   bash scripts/pi/start_viewer.sh --yolo          # 开检测（用 ~/yolov8n.pt）
+#   bash scripts/pi/start_viewer.sh --yolo -p imgsz:=416
 #   bash scripts/pi/start_viewer.sh -p port:=8080
 #
 # 装了自启服务（cam-viewer）时先停掉，否则 8000 端口被占：
@@ -30,5 +31,20 @@ source_ros
 # 要让上位机直连订阅（模式 A），这里 export ROS_LOCALHOST_ONLY=0。
 export ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-1}"
 
+# --yolo：等价于 -p model:=$HOME/yolov8n.pt。漏掉 -p model:= 时节点照常出画面、
+# 网页照常能开，只有"点检测框没框"——这个坑太难自己发现，所以给个显式开关。
+EXTRA=()
+if [ "${1:-}" = "--yolo" ]; then
+    shift
+    MODEL="${MODEL:-$HOME/yolov8n.pt}"
+    if [ ! -f "$MODEL" ]; then
+        echo "找不到权重：$MODEL"
+        echo "先下载：bash $PROJECT/scripts/fetch_model.sh"
+        exit 1
+    fi
+    EXTRA=(-p "model:=$MODEL")
+    echo "检测已开：$MODEL"
+fi
+
 exec ros2 run cam_viewer viewer_node --ros-args \
-    --params-file "$VIEWER_PARAMS" "$@"
+    --params-file "$VIEWER_PARAMS" "${EXTRA[@]+"${EXTRA[@]}"}" "$@"

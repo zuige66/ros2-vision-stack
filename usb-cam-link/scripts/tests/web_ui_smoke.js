@@ -39,8 +39,24 @@ function mkEl(id) {
     querySelector: () => { el._sub = el._sub || mkEl(id + '-sub'); return el._sub; },
     appendChild: () => {}, remove: () => {}, click: () => {},
     requestFullscreen: () => {},
-    // 真实 DOM 里 <b> 的 parentElement 是外层 <span>，桩里给个可写对象就够
-    get parentElement() { el._p = el._p || { className: '' }; return el._p; },
+    // 真实 DOM 里 <b> 的 parentElement 是外层 <span>，桩里给个够用的对象：
+    // 页面会给这个 <span> 设 className，也会 toggle 它的 classList（如 f-sdrop 的 warn）
+    get parentElement() {
+      el._p = el._p || {
+        className: '',
+        classList: {
+          _s: new Set(),
+          add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); },
+          contains(c) { return this._s.has(c); },
+          toggle(c, force) {
+            const on = force === undefined ? !this._s.has(c) : !!force;
+            on ? this._s.add(c) : this._s.delete(c);
+            return on;
+          },
+        },
+      };
+      return el._p;
+    },
     getContext: () => ctxStub,
     toBlob: (cb) => cb({ size: 512 * 1024 }),
     captureStream: () => ({ getTracks: () => [{ stop() {} }] }),
@@ -102,7 +118,7 @@ const sandbox = {
   clearTimeout: () => {},
   setInterval: () => 0,
   clearInterval: () => {},
-  fetch: async () => ({ json: async () => ({}) }),
+  fetch: async () => ({ json: async () => (sandbox.__health || {}) }),
   location: { protocol: 'http:', host: '127.0.0.1:8000' },
   requestAnimationFrame: () => 0,
   Date,
@@ -116,6 +132,10 @@ function check(name, cond, extra) {
 }
 
 (async () => {
+  // 首页加载时就会立刻 pollHealth() 一次。这里先给服务端一个"没有加载权重"的
+  // 回答，模拟用户实际遇到的情况：检查器没开时，点"检测框"不能只说"已显示"。
+  sandbox.__health = { detector: false, detector_error: '', frames_in: 100, frames_out: 100 };
+
   vm.runInNewContext(code, sandbox, { filename: 'index.html<script>' });
 
   const boxes = getEl('tb-boxes');
@@ -132,6 +152,16 @@ function check(name, cond, extra) {
   // 再点一次 → 开
   boxes.fire('click');
   check('再点一次恢复显示', boxes.classList.contains('on'));
+
+  // 等首页那次 pollHealth 落地（fetch 是 async）
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  check('服务端检测器状态已同步', getEl('f-det').textContent === '未启用', getEl('f-det').textContent);
+
+  // 服务端没加载权重时，打开"检测框"必须说清原因，否则用户以为按钮坏了
+  boxes.fire('click');
+  boxes.fire('click');
+  check('未加载模型时提示原因', /未加载检测模型/.test(toast.textContent), toast.textContent);
 
   // 详情面板
   const info = getEl('tb-info');

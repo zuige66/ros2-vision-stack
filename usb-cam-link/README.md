@@ -334,14 +334,19 @@ bash ~/usb-cam-link/scripts/pi/install_yolo.sh --mirror aliyun
 
 改完要重新 build 一次（`colcon build --packages-select cam_viewer`，或用
 `01_sync_build.sh`），因为节点读的是 `install/` 下那份。只想临时试：
-不改文件，启动时传参 `-p model:=$HOME/yolov8n.pt`。
+不改文件，启动时加 `--yolo`（等价于 `-p model:=$HOME/yolov8n.pt`）。
 
 **③ 重启网页节点**，浏览器刷新就能看到框
 
 ```bash
-bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh
+bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh --yolo
 curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 ```
+
+> **漏掉权重时表现是"画面正常、点检测框没框"**——节点不会报错，只是没加载模型。
+> 所以判断有没有开检测，别看画面，看 `curl localhost:8000/health` 里的
+> `"detector"`。网页底部也有「检测器 已启用/未启用」，未启用是黄色；
+> 这时点「检测框」按钮会直接在画面上提示原因，而不是默默什么都不发生。
 
 确认生效不用盯画面，看两处：HUD 的 `det` 变成开、`推理` 后面出现毫秒数；
 或者 `/health` 里的 `"detector": true`。没生效就看同一条里的 `"detector_error"`，
