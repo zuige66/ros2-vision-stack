@@ -1,0 +1,19 @@
+// 用 buildscript classpath 而不是 plugins DSL：本机构建缓存里已有 AGP / KGP 的
+// 构件，classpath 写法只依赖 com.android.tools.build:gradle 本身，不会因为
+// 插件 marker 没缓存而先卡在解析阶段。
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.3.1'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}

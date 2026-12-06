@@ -1,0 +1,217 @@
+# 安卓 App 开发计划（家属端 v0.1）
+
+> 上游方案：`实时视频_安卓方案.md`（传输与播放方式选型）、`看护产品技术路线.md`（产品路线）。
+> 本文只回答一件事：**这个 App 怎么落地、分几步做、做到什么程度算完成**。
+
+---
+
+## 1. 现状
+
+| 已有 | 状态 |
+|---|---|
+| 设备端采集 + 网页预览（`cam_viewer`，8000 端口，canvas 画 MJPEG 帧） | 可用，局域网已验证 |
+| token 鉴权（`?token=xxx`，首次通过种 7 天 Cookie，`/health` 放行） | 已实现 |
+| 安卓传输/播放方案（frp 反代 → MediaMTX/WebRTC 两阶段） | 只到文档，**无代码** |
+| 安卓工程、APK、安装包 | **不存在** |
+
+结论：缺的是**可安装的壳 + 配置界面 + 断线自愈**，不是播放器本身。
+网页已经把画面渲染好了，App 阶段 1 的价值在"家属点开就能看、断了会自己回来"。
+
+---
+
+## 2. 目标与非目标
+
+### v0.1 目标（本计划交付）
+
+1. 一个可安装的 APK，Android 7.0（API 24）及以上可装。
+2. 首次启动引导填 **服务器地址 + 令牌**，配置持久化，之后启动直接进画面。
+3. 全屏、常亮、无标题栏，画面铺满，家属不需要任何操作。
+4. 网络中断/换基站后**自动重连**，界面明确显示"连接中/已断开"，支持手动立即重试。
+5. 令牌错误（HTTP 401）时**停止无意义重试**，提示去改令牌。
+6. 退到后台停解码，回到前台自动续播（省电省流量）。
+
+### 非目标（本阶段明确不做）
+
+- 原生 WebRTC / ExoPlayer 播放器（阶段 2 换 MediaMTX 后再评估）
+- 推送、告警、双向对讲、多设备管理、录像回看
+- 应用商店上架、正式签名、混淆加固
+- iOS 端
+
+---
+
+## 3. 技术选型
+
+| 项 | 选择 | 理由 |
+|---|---|---|
+| 形态 | 原生 Kotlin + WebView 壳 | 方案文档已定：一天能出可安装的 APK；页面逻辑（重连、HUD）已在前端 |
+| UI 框架 | **不引 AndroidX**，用框架自带 `Activity` + XML | 只有一个设置页和一个播放页，引 AndroidX 只为好看不划算，构建依赖最省 |
+| 最低版本 | minSdk 24 / targetSdk 36 | 覆盖老机型；`usesCleartextTraffic` 阶段 1 需要 |
+| 构建 | Gradle 9.5 + AGP 9.3.1 + JDK 17 | 本机缓存已有，可离线构建；**必须显式设 `JAVA_HOME`**，否则会被 VS Code 的残缺 JRE 劫持（见踩坑记录） |
+| 依赖 | 零第三方依赖 | 壳应用没有引入必要 |
+
+**没有选 Flutter / 小程序的原因**：现阶段唯一要验证的是"4G 下家属能看到"，跨端收益为零，
+而 Flutter 会引入一套新的构建链和 30 MB 包体。
+
+---
+
+## 4. 工程结构
+
+```
+usb-cam-link/android/
+├── settings.gradle              # 单模块 app
+├── build.gradle                 # AGP / Kotlin 插件版本
+├── gradle.properties            # JVM 参数、AndroidX 开关
+├── gradlew / gradlew.bat / gradle/wrapper/
+└── app/
+    ├── build.gradle
+    └── src/main/
+        ├── AndroidManifest.xml  # INTERNET + usesCleartextTraffic + configChanges
+        ├── java/com/example/wheelcam/
+        │   ├── Prefs.kt         # 地址/令牌的读写与规范化
+        │   ├── SetupActivity.kt # 首次配置 / 修改配置 / 测试连接
+        │   └── PlayerActivity.kt# WebView、重连、错误分层、常亮全屏
+        └── res/
+            ├── layout/          # activity_setup.xml, activity_player.xml
+            ├── values/          # strings / colors / themes
+            ├── drawable/        # 背景、图标、按钮样式
+            └── mipmap-anydpi-v26/ # 自适应图标
+```
+
+---
+
+## 5. 关键实现点（容易踩的地方）
+
+### 5.1 WebView 配置
+
+```kotlin
+javaScriptEnabled = true
+domStorageEnabled = true
+mediaPlaybackRequiresUserGesture = false   // 不设，自动播放会被拦
+allowFileAccess = false
+mixedContentMode = MIXED_CONTENT_COMPATIBILITY_MODE
+```
+
+### 5.2 重连分层（核心逻辑）
+
+| 事件 | 处理 |
+|---|---|
+| 主框架 `onReceivedError`（断网、DNS、连接拒绝） | 显示遮罩"连接中断，N 秒后重试"，退避 3→5→8→10 秒，**不设上限**（家属可能放置很久） |
+| 主框架 `onReceivedHttpError` 401 | **停止自动重试**，提示"令牌错误"，给"去设置"按钮 |
+| 其他 HTTP 错误（500 等） | 按断网处理，自动重试 |
+| 手动"立即重试" | 重置退避计数并马上加载 |
+| `onPageFinished` | 判定为连接成功，隐藏遮罩，清零退避 |
+
+> 网页自己也有 WS 重连，App 的页面级重试只处理"整个页面打不开"的情况，两者不冲突。
+> **不要**在 WebView 里再叠一层 JS 重连（方案文档已记录，会和 `onReceivedError` 打架）。
+
+### 5.3 地址与令牌
+
+- 输入 `1.2.3.4:18000` 自动补 `http://`，去尾部 `/`。
+- 允许直接粘贴 `http://1.2.3.4:18000/?token=xxx`，自动拆出 token，避免用户重复填。
+- 拼 URL 时对 token 做 `URLEncoder`。
+- 存储用 `SharedPreferences`，不写日志、不上传。
+
+### 5.4 全屏与常亮
+
+- `FLAG_KEEP_SCREEN_ON`（仅前台生效，退后台自动释放）。
+- 隐藏状态栏/导航栏，`SYSTEM_UI_FLAG_IMMERSIVE_STICKY`；`onWindowFocusChanged` 重新贴上，
+  否则下拉通知栏后导航栏不再消失。
+- `configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"`，转屏不重载页面。
+
+### 5.5 生命周期
+
+`onPause` → `webView.onPause()`（停解码）；`onResume` → `onResume()`；`onDestroy` → `destroy()`。
+后台被系统杀掉是正常的，重进由 `onCreate` 重新加载。
+
+### 5.6 阶段 1 的硬约束（写进 App 提示）
+
+- 服务器出网 < 2 Mbps 会持续卡顿并累积延迟，重连救不了 —— 必须先在设备端把码率压到 1.7 Mbps 以内。
+- 明文 HTTP 只为打通验证，阶段 2 换 https 后要删掉 `usesCleartextTraffic`。
+
+---
+
+## 6. 任务分解
+
+| 编号 | 任务 | 交付 | 状态 |
+|---|---|---|---|
+| M0 | 工程脚手架 + 构建链跑通 | `./gradlew assembleDebug` 出 APK | ✅ |
+| M1 | 设置页（地址/令牌/测试连接/持久化） | 首次启动能保存配置 | ✅ |
+| M2 | 播放页（WebView、全屏常亮、生命周期） | 能打开画面 | ✅ |
+| M3 | 重连与错误分层（401 单独处理） | 拔网/关 Wi-Fi 自动恢复 | ✅ |
+| M4 | 构建发布件 + 安装说明 | `app-debug.apk` 与安装命令 | ✅ |
+| M5 | 文档（本文 + README 入口 + 验收清单） | 文档齐 | ✅ |
+| M6 | 真机验收（需用户在 4G 环境执行） | 验收记录 | ⏳ 待真机 |
+
+---
+
+## 7. 验收标准
+
+对照 `实时视频_安卓方案.md` 第 6 节，并补充 App 自身：
+
+- [ ] APK 能装到 Android 7+ 手机，首次启动出配置页
+- [ ] 填错令牌 → 明确提示"令牌错误"，不再无限重试
+- [ ] 填对后启动直接进画面，无任何多余点击
+- [ ] 关 Wi-Fi 再开，60 秒内自动恢复画面（无需手动刷新）
+- [ ] 锁屏再唤醒，画面自动续播
+- [ ] 连续看 10 分钟，延迟不累积
+- [ ] 页面退出/后台 1 分钟后回到前台，能自动续播
+- [ ] 屏幕常亮，不自动熄灭
+
+---
+
+## 8. 风险与对策
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| 老旧国产 ROM 的 WebView 不支持某些特性 | 画面不出来 | 先在目标机确认 WebView 版本；兜底走 HLS + ExoPlayer（阶段 2） |
+| 服务器带宽不足 | 卡顿、延迟累积 | 设备端降码率；App 侧只做提示，不掩盖问题 |
+| 明文 HTTP + token 出现在 URL | 令牌泄露 | 阶段 1 仅临时；阶段 2 上 https/wss，token 走 Header 或短期票据 |
+| 家属误改配置后看不了 | 支持成本 | 设置页保留"恢复默认/清空"，播放页右上角设置入口不显眼但可达 |
+| 构建环境被 VS Code JRE 劫持 | 构建失败 | 构建脚本固定 `JAVA_HOME`（JDK 17），先 `--stop` 杀旧守护进程 |
+
+---
+
+## 9. 落地记录（2026-12-06）
+
+| 项 | 实际 |
+|---|---|
+| 构建 | Gradle 9.5 + AGP 9.3.1 + JDK 17，`./gradlew assembleDebug` **成功** |
+| 产物 | `android/app/build/outputs/apk/debug/app-debug.apk`，约 **899 KB**，debug 签名 |
+| 校验 | `aapt2 dump badging`：包名 `com.example.wheelcam`、minSdk 24、targetSdk 36、仅 INTERNET 权限、图标与入口正常 |
+| 未验证 | **真机**：构建时 `adb devices` 为空，M6 待用户侧执行 |
+
+### 踩过的坑（写进构建配置，别再踩）
+
+1. **AGP 9 内置 Kotlin**：不能再 `apply plugin: 'org.jetbrains.kotlin.android'`，否则直接报
+   "no longer required"，而且这个异常会让 `android {}` 块根本没执行，连带报出
+   "does not specify `compileSdk`" 的**假错误**。先解决插件冲突，compileSdk 的报错自然消失。
+2. **新 DSL 只认赋值**：`compileSdk = 36`、`minSdk = 24`，旧写法 `compileSdk 36`（方法调用）不再生效。
+3. **wrapper 生成**：本机访问 `services.gradle.org` 会失败，用
+   `gradle wrapper --gradle-version 9.5.0 --no-validate-url` 生成；生成的
+   `gradle-wrapper.properties` 里会留 `validateDistributionUrl=false`，不影响使用。
+4. **JAVA_HOME 必须显式指定 JDK 17**：否则 Gradle 可能用 VS Code 扩展附带的残缺 JRE，
+   `jlink` 缺失导致构建失败（与仓库里记录的旧问题同源）。
+
+### 代码层面已修的问题
+
+- `onPause` 会清掉重试定时器。原实现从设置页返回后，若画面还停在错误遮罩上，
+  倒计时不会继续 —— 现在 `onResume` 检测到"遮罩可见且不是配置类错误"就立即重连。
+- 错误页也会触发 `onPageFinished`。若不区分，遮罩会被误收起、重试计数被清零，
+  表现为"断了但一直显示已连接"。用 `lastLoadFailed` 标记隔离。
+
+### M6 真机验收步骤（待执行）
+
+1. 手机上装 APK，首次启动填地址与令牌，点「测试连接」应显示"连接正常，令牌有效"。
+2. 故意把令牌改错 → 应显示"令牌错误"且**不再自动重试**。
+3. 改回正确令牌 → 画面出现；关 Wi-Fi 再开，60 秒内自动恢复。
+4. 锁屏 1 分钟再唤醒 → 画面续播；连续看 10 分钟确认延迟不累积。
+5. 结果补进 `docs/验收记录.md`。
+
+---
+
+## 10. 后续（v0.2 起）
+
+1. 阶段 2：设备端 H.264 硬编 → MediaMTX(WebRTC)，App 换播放地址即可，壳不用重写。
+2. 事件告警：服务端推送 → App 通知栏点开即看（需要 FCM 或厂商推送，工作量另算）。
+3. 多设备/多家属：设备列表 + 收藏，配置从单条改为一组。
+4. 双向对讲：WebRTC 音频 track，权限模型要重新设计。

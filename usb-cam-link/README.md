@@ -583,7 +583,39 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
   它跑得通只能证明「ROS 2 → 推流 → 前端」没问题，**不能**证明采集层没问题。
   它的定位是"隔离变量"和"演示兜底"，不是绕过硬件。
 
-## 九、文档
+## 九、安卓 App（家属端）
+
+网页是给调试和电脑看的；家属手机上装的是 `android/` 下的壳应用（包名 `com.example.wheelcam`）。
+它不重写播放器，只把网页装进全屏 WebView，再补上"家属不会操作"的那部分：
+
+| 能力 | 行为 |
+|---|---|
+| 首次配置 | 填服务器地址 + 令牌，保存后直接进画面，之后启动不再询问 |
+| 断线 | 自动重连，退避 3→5→8→10 秒，不设次数上限；遮罩显示原因与倒计时 |
+| 令牌错（401/403） | **停止**自动重试，提示去设置改令牌，避免重试风暴 |
+| 地址错（404） | 同上，提示检查地址 |
+| 常亮 / 全屏 | 看多久都不熄屏；隐藏状态栏与导航栏 |
+| 前后台 | 退后台停解码（省电省流量），回前台自动续播 |
+
+构建（必须显式指定 JDK 17，否则会被 VS Code 的残缺 JRE 劫持）：
+
+```bash
+cd usb-cam-link/android
+export JAVA_HOME=/path/to/jdk-17
+./gradlew assembleDebug
+# 产物：app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+首次打开按提示填 `frp 映射后的公网地址` 与 `viewer.yaml` 里的 `token`，点「测试连接」确认再保存。
+
+阶段 1 的前提没变：**设备端先把码率压到 1.7 Mbps 以内**（`-p width:=640 -p height:=480 -p fps:=15.0`），
+服务器出网 < 2 Mbps 时重连救不了，只会看到延迟越积越大。
+
+方案与计划见 [`docs/实时视频_安卓方案.md`](docs/实时视频_安卓方案.md)、
+[`docs/安卓App开发计划.md`](docs/安卓App开发计划.md)（含真机验收清单）。
+
+## 十、文档
 
 | 文档 | 内容 |
 |---|---|
@@ -592,8 +624,10 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | [`docs/环境配置清单.md`](docs/环境配置清单.md) | 版本清单、WSL 与树莓派的配置差异、启动命令 |
 | [`docs/验收记录.md`](docs/验收记录.md) | 每条怎么验、看到什么算过；含不通过项与复现命令 |
 | [`docs/常用命令.md`](docs/常用命令.md) | **日常只用这一页**：编译/体检/运行/抓帧/对焦/诊断的现成命令 |
+| [`docs/实时视频_安卓方案.md`](docs/实时视频_安卓方案.md) | 传输两阶段（frp → MediaMTX/WebRTC）、安卓三种播放方式、带宽决策表 |
+| [`docs/安卓App开发计划.md`](docs/安卓App开发计划.md) | 家属端 App 的范围、工程结构、重连策略、任务分解与验收清单 |
 
-## 十、参考
+## 十一、参考
 
 架构与多条实测结论来自 [ros2-yolo-vision-link](https://github.com/FFFantasy11/ros2-yolo-vision-link)（Ubuntu 24.04 / ROS 2 Jazzy / 树莓派 5）。
 本项目按 Ubuntu 22.04 + ROS 2 Humble + WSL2 重做，采集层由 OpenCV `VideoCapture`

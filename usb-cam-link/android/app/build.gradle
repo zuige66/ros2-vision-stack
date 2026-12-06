@@ -1,0 +1,35 @@
+apply plugin: 'com.android.application'
+// AGP 9 起内置 Kotlin 支持，不再应用 org.jetbrains.kotlin.android（与新 DSL 冲突）
+
+android {
+    namespace = 'com.example.wheelcam'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'com.example.wheelcam'
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+
+    buildTypes {
+        debug {
+            // debug 包就是这个阶段给家属机装的那个，保持不混淆、可读日志
+            minifyEnabled = false
+        }
+        release {
+            minifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// 刻意不声明任何第三方依赖：
+// 这个壳只用框架自带的 Activity / WebView / SharedPreferences，包体 ~200 KB。
+dependencies {
+}

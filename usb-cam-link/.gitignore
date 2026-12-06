@@ -10,3 +10,10 @@ __pycache__/
 .idea/
 # 09_dump_frame.py 抓下来的调试帧
 _frames/
+
+# Android：本地 SDK 路径与构建缓存不入库（build/ 已在上方统一忽略）
+android/.gradle/
+android/local.properties
+android/captures/
+*.apk
+*.aab
