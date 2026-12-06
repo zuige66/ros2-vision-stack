@@ -86,7 +86,7 @@ bool V4l2Camera::open_device(const std::string & device, std::string * err)
     cap.device_caps : cap.capabilities;
   if (!(caps & V4L2_CAP_VIDEO_CAPTURE)) {
     if (err) {
-      *err = device + " 不是视频采集设备（可能选到了 UVC 的 metadata 节点，换 /dev/video1）";
+      *err = device + " 不是视频采集设备（可能选到了 UVC 的 metadata 节点，换另一个 /dev/videoN）";
     }
     stop();
     return false;
@@ -100,12 +100,19 @@ bool V4l2Camera::open_device(const std::string & device, std::string * err)
   }
 
   // 多输入设备（比如带 S-Video 的采集卡）要显式选 0 号输入。
+  //
+  // 纯 UVC 摄像头没有 selector unit，但 ENUMINPUT 只要有 input terminal 就返回 0
+  // （不是 ENOTTY），所以这段会被执行。此时 S_INPUT 落到 V4L2 core 的
+  // v4l_enable_media_source()：media graph 正被占用（另一种进程在取流、上次进程
+  // 被强杀留下未释放的 pipeline）时它返回 EBUSY。单输入设备本来就没有"选输入"
+  // 这回事，index 0 是唯一值，这一步失败不影响后面取流，因此不作为致命错误。
+  // 真被占用会在 REQBUFS / STREAMON 处再次失败，那里的报错更准确。
   v4l2_input input{};
   input.index = 0;
   if (xioctl(fd_, VIDIOC_ENUMINPUT, &input) == 0) {
     if (xioctl(fd_, VIDIOC_S_INPUT, &input) == -1) {
-      // 不支持 S_INPUT 的 UVC 摄像头会返回 ENOTTY，不算错误。
-      if (errno != ENOTTY && errno != EINVAL) {
+      // ENOTTY/EINVAL：驱动不实现或不支持该输入；EBUSY：media graph 被占用。
+      if (errno != ENOTTY && errno != EINVAL && errno != EBUSY) {
         if (err) {
           *err = errno_text("VIDIOC_S_INPUT");
         }

@@ -215,9 +215,20 @@ public:
       }
 
       ++attempt;
+      // 每个候选的失败原因都要留着。只留最后一条会被 /dev/video1（metadata 节点）
+      // 的"不是采集设备"覆盖掉 /dev/video0 真正失败的原因，看日志的人就会误以为
+      // 是插错设备。
       std::string last_err;
       for (const auto & dev : candidate_devices()) {
-        if (open_camera(dev, false, &last_err)) {
+        std::string err;
+        const bool ok = open_camera(dev, false, &err);
+        if (!err.empty()) {
+          if (!last_err.empty()) {
+            last_err += "；";
+          }
+          last_err += err;
+        }
+        if (ok) {
           if (dev != device_) {
             RCLCPP_WARN(
               get_logger(), "设备换到 %s（原来是 %s），已继续推流",

@@ -39,5 +39,24 @@ fi
 echo "DDS: ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-<未设置>}" \
      "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-<未设置>}（两个终端要一致）"
 
+# 启动前确认设备没被别的采集进程占着。UVC 同一时刻只能有一个采集者：
+# 上一次没退干净（终端直接关掉、Ctrl-C 没传到 exec 出去的进程、ssh 断线）时，
+# 新进程会以 "Device or resource busy"（S_FMT/S_INPUT 都可能）进等待循环，
+# 日志长得像"摄像头没插"，等 60 秒也只有一行 metadata 节点的报错，很难看出真相。
+DEVICE_PATH=/dev/video0
+for a in "$@"; do
+    case "$a" in
+        device:=*) DEVICE_PATH="${a#device:=}" ;;
+    esac
+done
+if command -v fuser >/dev/null 2>&1 && [ -e "$DEVICE_PATH" ] \
+   && fuser "$DEVICE_PATH" >/dev/null 2>&1; then
+    echo "警告：$DEVICE_PATH 已被别的进程占用，现在启动必然失败："
+    fuser -v "$DEVICE_PATH" 2>&1 | sed 's/^/  /'
+    echo "  先停掉上面的采集进程：pkill -f usb_cam_node"
+    echo "  确认已释放：fuser -v $DEVICE_PATH   # 输出为空才算干净"
+    exit 1
+fi
+
 exec ros2 run usb_cam_link usb_cam_node --ros-args \
     --params-file "$PARAMS" "$@"
