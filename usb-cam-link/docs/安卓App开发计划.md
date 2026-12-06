@@ -140,7 +140,7 @@ mixedContentMode = MIXED_CONTENT_COMPATIBILITY_MODE
 | M3 | 重连与错误分层（401 单独处理） | 拔网/关 Wi-Fi 自动恢复 | ✅ |
 | M4 | 构建发布件 + 安装说明 | `app-debug.apk` 与安装命令 | ✅ |
 | M5 | 文档（本文 + README 入口 + 验收清单） | 文档齐 | ✅ |
-| M6 | 真机验收（需用户在 4G 环境执行） | 验收记录 | ⏳ 待真机 |
+| M6 | 真机验收（需用户在 4G 环境执行） | 验收记录 | ⏳ 模拟服务已过，4G/真实画面待验 |
 
 ---
 
@@ -178,7 +178,9 @@ mixedContentMode = MIXED_CONTENT_COMPATIBILITY_MODE
 | 构建 | Gradle 9.5 + AGP 9.3.1 + JDK 17，`./gradlew assembleDebug` **成功** |
 | 产物 | `android/app/build/outputs/apk/debug/app-debug.apk`，约 **899 KB**，debug 签名 |
 | 校验 | `aapt2 dump badging`：包名 `com.example.wheelcam`、minSdk 24、targetSdk 36、仅 INTERNET 权限、图标与入口正常 |
-| 未验证 | **真机**：构建时 `adb devices` 为空，M6 待用户侧执行 |
+| 真机验证 | gauguinpro（Android 16 / WebView 155）+ 本机模拟服务：加载、断线遮罩、自动重连、401、404 全部通过，无崩溃。详见 `验收记录.md` 第七节 |
+| 未验证 | **真实视频帧**、锁屏续播、4G 流量与延迟累积（需树莓派 + 公网地址） |
+| 自动化限制 | 该机拒绝 `adb shell input`（INJECT_EVENTS），设置页的点按/输入只能手测；测试用 `run-as` 直写 prefs 注入配置 |
 
 ### 踩过的坑（写进构建配置，别再踩）
 
