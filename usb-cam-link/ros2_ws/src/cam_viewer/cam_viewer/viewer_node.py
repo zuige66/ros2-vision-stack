@@ -14,6 +14,7 @@
 """
 
 import asyncio
+import hmac
 import json
 import os
 import socket
@@ -82,6 +83,10 @@ class ViewerNode(Node):
         self.threads = self.declare_parameter('threads', 4).value
         self.port = self.declare_parameter('port', 8000).value
         self.bind = self.declare_parameter('bind', '0.0.0.0').value
+        # 访问令牌。留空 = 不校验（局域网用法和以前完全一样）；
+        # 一旦要暴露到公网（内网穿透 / 端口映射），必须填一个，否则谁扫到
+        # 端口谁就能看你家画面。
+        self.token = str(self.declare_parameter('token', '').value or '')
 
         self._cond = threading.Condition()
         self._raw = None            # (jpeg bytes, lat_ms, recv_wall)
@@ -333,8 +338,33 @@ class WebServer(threading.Thread):
     def run(self):
         asyncio.run(self._serve())
 
+    @web.middleware
+    async def _auth(self, request, handler):
+        """令牌校验。token 为空时直接放行，行为与未加此层时一致。
+
+        /health 放行：它只输出计数和版本号、不含画面，留着方便外面 curl 探活。
+        首次用 ?token=xxx 打开页面的，校验通过后种一个 7 天 Cookie，
+        这样页面刷新、ws 重连（同源会自动带 Cookie）都不用反复拼参数。
+        """
+        token = self.node.token
+        if not token or request.path == '/health':
+            return await handler(request)
+
+        supplied = request.query.get('token') or request.cookies.get('cam_token') or ''
+        if not hmac.compare_digest(supplied, token):
+            return web.Response(
+                status=401, content_type='text/plain', charset='utf-8',
+                text='需要访问令牌：在地址后面加 ?token=你的令牌\n')
+
+        resp = await handler(request)
+        if request.path == '/' and request.query.get('token') \
+                and not request.cookies.get('cam_token'):
+            resp.set_cookie(
+                'cam_token', token, max_age=7 * 86400, httponly=True, samesite='Lax')
+        return resp
+
     async def _serve(self):
-        app = web.Application()
+        app = web.Application(middlewares=[self._auth])
         app.router.add_get('/', self._index)
         app.router.add_get('/ws', self._ws)
         app.router.add_get('/health', self._health)
