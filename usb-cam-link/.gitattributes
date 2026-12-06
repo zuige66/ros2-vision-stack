@@ -7,4 +7,7 @@
 *.yaml          text eol=lf
 *.service.in    text eol=lf
 *.ps1           text eol=crlf
+# gradlew 是 sh 脚本，Windows 下被 checkout 成 CRLF 会让 Linux/macOS 直接执行失败
+android/gradlew     text eol=lf
+android/gradlew.bat text eol=crlf
 *.md            text eol=lf
