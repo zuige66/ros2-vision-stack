@@ -96,6 +96,11 @@ public:
     reconnect_interval_ = declare_parameter<double>("reconnect_interval", 1.0);
     reconnect_after_errors_ = declare_parameter<int>("reconnect_after_errors", 20);
     reconnect_scan_ = declare_parameter<bool>("reconnect_scan", true);
+    // 卡死（不是掉线）的判据：设备 fd 还在、poll 也不报错，就是一帧不给。
+    // 这种状态下 acquire 只是超时，永远攒不到 reconnect_after_errors 次错误，
+    // 于是进程安静地空转到天荒地老。超过这个秒数没有任何帧就重开设备。
+    // 0 表示关掉这条判定。
+    stall_timeout_ = declare_parameter<double>("stall_timeout", 10.0);
     if (reconnect_interval_ < 0.1) {
       reconnect_interval_ = 0.1;
     }
@@ -289,6 +294,8 @@ public:
     int consecutive_errors = 0;
     double enc_ms_total = 0.0;
     auto window_start = clock::now();
+    // 最近一次成功取到帧的时刻，卡死判定用它而不是错误计数。
+    auto last_ok = clock::now();
 
     while (rclcpp::ok()) {
       Frame frame;
@@ -312,6 +319,7 @@ public:
                 break;  // rclcpp 被关了
               }
               consecutive_errors = 0;
+              last_ok = clock::now();
               window_start = clock::now();
               bytes_total = 0;
               enc_ms_total = 0.0;
@@ -328,11 +336,31 @@ public:
         } else {
           // 超时：这一帧没来，直接等下一帧，不要 sleep，也不要补帧。
           ++timeouts;
+          // 长时间一帧不出：设备还在但不再交帧（UVC 挂死、usbip 半死、模组过热），
+          // 这种状态没有任何错误可数，只能按"多久没帧"判定，重开一次设备。
+          if (stall_timeout_ > 0.0 && reconnect_) {
+            const double idle =
+              std::chrono::duration<double>(clock::now() - last_ok).count();
+            if (idle > stall_timeout_) {
+              RCLCPP_WARN(
+                get_logger(), "已有 %.0f 秒没收到任何帧（设备还在，但不再出帧），重开设备",
+                idle);
+              if (!wait_for_camera()) {
+                break;
+              }
+              last_ok = clock::now();
+              window_start = clock::now();
+              bytes_total = 0;
+              enc_ms_total = 0.0;
+              continue;
+            }
+          }
         }
         continue;
       }
 
       consecutive_errors = 0;
+      last_ok = clock::now();
 
       // 坏帧（等时传输不完整）：缓冲必须还回去，否则队列耗尽就再也取不到帧；
       // 但数据不能发——浏览器能解半截 JPEG，只会显示成撕裂的彩条。
@@ -462,6 +490,7 @@ private:
   double reconnect_interval_ = 1.0;
   int reconnect_after_errors_ = 20;
   bool reconnect_scan_ = true;
+  double stall_timeout_ = 10.0;
 
   CameraControls controls_;
   V4l2Camera cam_;
