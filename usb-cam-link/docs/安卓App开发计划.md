@@ -261,7 +261,31 @@ adb shell am start -n com.example.wheelcam/.SetupActivity --ez paused true  # �
 这台 MIUI 拒绝 `adb shell input`（INJECT_EVENTS），点按无法自动化；按钮的**点击回调**
 因此只做了代码核对，状态与流量用上述钩子验证。
 
-## 11. 后续（v0.2 起）
+## 11. v0.3.0：单 Activity + 上下导航（2026-12-07）
+
+用户反馈「页面拥挤、什么都往第一页放」，把原来的三个独立 Activity 合成一个：
+
+| 结构 | 实现 |
+|---|---|
+| 顶栏 | `TopAppBar`：标题 + 一行状态（已连接 03:12 / 已暂停 / 连接中断）+ 右上角 **感叹号** |
+| 底栏 | `NavigationBar`：画面 / 连接 / 关于 |
+| 提示 | 所有说明收进感叹号弹窗（地址 / 令牌 / 带宽 / 暂停 / 中继），页面上不留小字 |
+| 离开画面 | 自动 `pauseStream()`（断流），回来若之前在播放则自动续播 |
+
+实现要点：
+
+1. **窗口是 edge-to-edge**（targetSdk 36 强制），顶栏/底栏必须用 M3 默认 `windowInsets`
+   自己吃系统栏，否则标题会压在状态栏上。
+2. 布局仍是原生 `LinearLayout`：顶栏 ComposeView（wrap）→ 内容 FrameLayout（weight 1，
+   内装 WebView + 浮层 ComposeView）→ 底栏 ComposeView（wrap）。WebView 保持原生 View，
+   原因见上一节。
+3. 主题统一 `darkTheme = true`：窗口底色是深色，之前「浅色卡片 + 黑底」会得到黑底上的深字。
+4. 状态栏文字用 `PlayerUiState.paused` 驱动；切到非画面页时同时把状态置为「已暂停」，
+   避免顶栏还显示"连接中"。
+5. 调试钩子扩展：`-e screen setup|about|info`、`--ez paused true`（仅 debug 包）。
+
+## 12. 后续（v0.2 起）
+
 
 
 1. 阶段 2：设备端 H.264 硬编 → MediaMTX(WebRTC)，App 换播放地址即可，壳不用重写。

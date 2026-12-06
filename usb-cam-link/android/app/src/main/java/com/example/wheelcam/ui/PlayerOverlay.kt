@@ -77,19 +77,6 @@ fun PlayerOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
-                    modifier = Modifier.clickable(onClick = onOpenSettings),
-                ) {
-                    Text(
-                        "设置",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
                 ExtendedFloatingActionButton(
                     onClick = onTogglePause,
                     icon = { PauseGlyph() },

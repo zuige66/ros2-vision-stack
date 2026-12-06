@@ -14,32 +14,19 @@
             usesCleartextTraffic：阶段 1 走 http://<IP>:<port>?token=，Android 9+ 默认禁止明文，
             必须放宽。阶段 2 上 https/wss 后删掉这一行。
 
-            SetupActivity 是入口：没有配置时进配置页，有配置时直接转播放页并结束自己。
+            单 Activity + 底部导航（画面 / 连接 / 关于）。configChanges 保证转屏不重建，
+            WebView 不会整页重载。
         -->
         <activity
-            android:name=".SetupActivity"
-            android:exported="true">
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!--
-            configChanges：转屏 / 折叠屏尺寸变化时不重建 Activity，否则 WebView 会整页重载，
-            家属看着的画面会闪断。屏幕方向不做限制，横竖都能看。
-        -->
-        <activity
-            android:name=".PlayerActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:theme="@style/PlayerTheme" />
-
-        <activity
-            android:name=".AboutActivity"
-            android:exported="false"
-            android:label="@string/about_title" />
     </application>
 
 </manifest>

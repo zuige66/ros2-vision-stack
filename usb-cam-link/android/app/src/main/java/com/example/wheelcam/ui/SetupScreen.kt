@@ -4,11 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -17,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,26 +31,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import kotlinx.coroutines.launch
 
 data class ProbeResult(val message: String, val ok: Boolean)
 
 /**
- * 配置页（M3E）。
+ * 「连接」页：只留三个东西 —— 地址、令牌、按钮。
  *
- * 只做三件事：填地址、填令牌、测试连通性。所有网络探测都通过 [probe] 注入，
- * 页面本身不碰 HttpURLConnection，方便以后换实现。
+ * 长说明全部收进顶栏右上角的感叹号（[InfoDialog]），页面上不再铺小字。
  */
 @Composable
 fun SetupScreen(
     initialUrl: String,
     initialToken: String,
-    editing: Boolean,
     validateUrl: (String) -> Boolean,
     probe: suspend (String, String) -> ProbeResult,
     onSave: (String, String) -> Unit,
-    onAbout: () -> Unit,
 ) {
     var url by rememberSaveable { mutableStateOf(initialUrl) }
     var token by rememberSaveable { mutableStateOf(initialToken) }
@@ -57,27 +54,19 @@ fun SetupScreen(
     var result by remember { mutableStateOf<ProbeResult?>(null) }
     var urlError by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val cs = MaterialTheme.colorScheme
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 36.dp),
+            .padding(horizontal = 20.dp, vertical = 20.dp),
     ) {
         Text(
-            if (editing) "连接设置" else "看护摄像头",
-            style = MaterialTheme.typography.headlineLarge,
-            color = cs.onBackground,
+            "连接",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "填一次，之后打开就直接看画面。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = cs.onSurfaceVariant,
-        )
-
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(16.dp))
 
         OutlinedTextField(
             value = url,
@@ -90,18 +79,21 @@ fun SetupScreen(
             placeholder = { Text("http://1.2.3.4:18000") },
             singleLine = true,
             isError = urlError,
-            supportingText = if (urlError) {
-                { Text("地址格式不对，示例：1.2.3.4:18000") }
-            } else {
-                { Text("frp 映射后的公网地址，或局域网内的设备地址") }
-            },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Next,
             ),
         )
+        if (urlError) {
+            Text(
+                "地址格式不对，示例：1.2.3.4:18000",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+            )
+        }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
             value = token,
@@ -110,13 +102,15 @@ fun SetupScreen(
             label = { Text("访问令牌") },
             placeholder = { Text("可留空") },
             singleLine = true,
-            supportingText = { Text("与服务端 viewer.yaml 的 token 一致；留空表示服务端未启用鉴权") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             FilledTonalButton(
                 onClick = {
                     val trimmed = url.trim()
@@ -132,15 +126,15 @@ fun SetupScreen(
                     }
                 },
                 enabled = !testing,
-                modifier = Modifier.weight(1f).height(52.dp),
+                modifier = Modifier.weight(1f).height(50.dp),
             ) {
                 if (testing) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = cs.onSecondaryContainer,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
-                    Spacer(Modifier.size(10.dp))
+                    Spacer(Modifier.size(8.dp))
                     Text("测试中")
                 } else {
                     Text("测试连接")
@@ -157,43 +151,33 @@ fun SetupScreen(
                     onSave(trimmed, token.trim())
                 },
                 enabled = !testing,
-                modifier = Modifier.weight(1f).height(52.dp),
+                modifier = Modifier.weight(1f).height(50.dp),
             ) {
-                Text("保存并开始")
+                Text("保存并观看")
             }
         }
 
         result?.let {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = if (it.ok) {
-                    cs.secondaryContainer
+                    MaterialTheme.colorScheme.secondaryContainer
                 } else {
-                    cs.errorContainer
+                    MaterialTheme.colorScheme.errorContainer
                 },
             ) {
                 Text(
                     it.message,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(14.dp),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (it.ok) cs.onSecondaryContainer else cs.onErrorContainer,
+                    color = if (it.ok) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
                 )
             }
-        }
-
-        Spacer(Modifier.height(28.dp))
-
-        Text(
-            "地址填 frp 映射后的公网地址。服务器出网带宽需 ≥ 2 Mbps，否则画面会卡顿并累积延迟。阶段 1 走明文 HTTP，仅用于打通验证。",
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        TextButton(onClick = onAbout) {
-            Text("关于")
         }
     }
 }
