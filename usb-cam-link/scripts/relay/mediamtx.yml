@@ -1,0 +1,42 @@
+# MediaMTX 配置 —— 跑在云服务器上（单二进制，常驻内存约 30~50 MB）
+# 依赖：无。服务器只做「接收 + 封装 + 转发」，不做转码，所以 2 GB 内存足够。
+# 版本：按 v1.x 字段名写，若启动报未知配置项，对照你版本附带的 mediamtx.yml 修正。
+
+logLevel: info
+logDestinations: [stdout]
+
+# ---- 接收端：轮椅推上来 ----
+# SRT 优先：基于 UDP，抗 4G 丢包，比 RTSP over TCP 稳得多
+srt: yes
+srtAddress: :8890
+
+# RTSP 保留一个，方便用 ffplay / VLC 本地验证
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [udp, tcp]
+
+# ---- 播发端：家属手机看 ----
+# WebRTC：延迟 200~500 ms，安卓 WebView / 原生 WebRTC 都能播
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+# 把这里换成你服务器的公网 IP，否则手机拿不到可达的候选地址
+webrtcAdditionalHosts: ["1.2.3.4"]
+# 需要 TURN 时在此加，格式 [{url: "turn:host:3478", username: "u", password: "p"}]
+webrtcICEServers2: []
+
+# HLS：兜底与「错过的几秒」，延迟 2~5 s
+# lowLatency 变体把延迟压到 1 s 左右，代价是兼容性略差
+hls: yes
+hlsAddress: :8888
+hlsVariant: lowLatency
+hlsSegmentDuration: 1s
+hlsSegmentCount: 7
+
+paths:
+  all_others:
+
+# 注意：
+# 1. 不要在服务器上开 ffmpeg 转码，2 GB / 小磁盘扛不住多路软编。
+# 2. 本机不录像（磁盘小）。需要回看就把录像落在设备端 SD 卡。
+# 3. 防火墙需放行：8890/udp、8889/tcp、8189/udp、8554/tcp、8888/tcp。

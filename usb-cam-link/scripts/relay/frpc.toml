@@ -1,0 +1,30 @@
+# frp 客户端（跑在轮椅上的终端，不是服务器）
+# 作用：把本机 8000 端口映到服务器 18000，家属访问 VPS:18000 即可。
+# frpc 断线会自动重连，正好解决 4G 换基站 IP 漂移的问题。
+
+serverAddr = "1.2.3.4"
+serverPort = 7000
+
+auth.method = "token"
+auth.token = "CHANGE_ME_TO_RANDOM_32_CHARS"
+
+log.to = "console"
+log.level = "info"
+
+# 心跳与重连：4G 抖动时不要急着断开
+transport.heartbeatInterval = 10
+transport.heartbeatTimeout = 30
+transport.dialServerTimeout = 10
+
+[[proxies]]
+name = "cam-viewer"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8000
+remotePort = 18000
+
+# 启动方式（设备上）：
+#   ./frpc -c frpc.toml
+# 家属访问：
+#   http://<服务器IP>:18000/?token=<viewer.yaml 里的 token>
+# 注意：务必先在 viewer.yaml 里设置 token，否则等于把摄像头公开到公网。

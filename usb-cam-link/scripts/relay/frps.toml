@@ -1,0 +1,19 @@
+# frp 服务端（v0.52+ 使用 TOML）。跑在云服务器上。
+# 用途：阶段 1 把设备上现成的 cam_viewer(8000) 反代出来，
+#       不改一行服务端代码就能让手机 4G 访问。
+# 常驻内存约 20 MB，2 GB 机器毫无压力。
+
+bindAddr = "0.0.0.0"
+bindPort = 7000
+
+# 鉴权，务必改掉
+auth.method = "token"
+auth.token = "CHANGE_ME_TO_RANDOM_32_CHARS"
+
+# 只允许 TCP 且限定端口，避免被当成开放代理
+allowPorts = [
+  { start = 18000, end = 18010 }
+]
+
+transport.maxPoolCount = 5
+transport.tcpMux = true
