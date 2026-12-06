@@ -5,7 +5,8 @@
   <version>0.1.0</version>
   <description>
     订阅 sensor_msgs/CompressedImage，通过 HTTP + WebSocket 推到浏览器 canvas；
-    YOLO 检测可选，没有模型时退化为纯预览。
+    YOLO 检测可选，没有模型时退化为纯预览。检测结果可发 vision_msgs 话题，
+    人形出现/离开时可调 webhook 告警。
   </description>
   <maintainer email="lirui@example.com">lirui</maintainer>
   <license>MIT</license>
@@ -13,6 +14,8 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>python3-aiohttp</exec_depend>
+  <!-- 可选：没装就不发检测话题，网页照常画框（节点里有降级） -->
+  <exec_depend>vision_msgs</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

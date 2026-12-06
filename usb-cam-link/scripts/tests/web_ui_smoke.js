@@ -168,6 +168,15 @@ function check(name, cond, extra) {
   info.fire('click');
   check('详情面板打开', getEl('details').classList.contains('show'));
 
+  // 调参面板：点开就去读 /api/controls。没有摄像头（或没装 v4l-utils）时
+  // 应该给一句人话，而不是把异常抛到控制台。
+  getEl('tb-tune').fire('click');
+  check('调参面板打开', getEl('tune').classList.contains('show'));
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  check('无控件时给出提示', /控件/.test(getEl('tune-list').textContent),
+    getEl('tune-list').textContent);
+
   // 没有帧时截图应被拦住（而不是存一张黑图）
   getEl('tb-shot').fire('click');
   check('无画面时截图被拦截', /还没有画面/.test(toast.textContent), toast.textContent);

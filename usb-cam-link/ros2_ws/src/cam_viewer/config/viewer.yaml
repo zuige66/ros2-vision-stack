@@ -35,3 +35,20 @@ cam_viewer:
     # 首次访问会种一个 7 天 Cookie，之后刷新页面、ws 重连都不用再带参数。
     # /health 不校验，方便外面 curl 探活。
     token: ""
+
+    # ===== 可选能力，缺东西会自动退化，不影响纯预览 =====
+
+    # 摄像头设备节点。网页上的曝光/增益滑条通过 v4l2-ctl 读写它，
+    # 和采集节点的 device 指向同一个。没有 v4l-utils 时该接口返回 503。
+    device: "/dev/video0"
+
+    # 检测结果同时发到 ROS 话题（vision_msgs/Detection2DArray），
+    # 别的节点才订阅得到。没装 ros-$ROS_DISTRO-vision-msgs 就只丢这条能力，
+    # 网页照常画框。header.stamp 用原帧时间戳，方便和多传感器对齐。
+    dets_topic: "/detections"
+    frame_id: "camera_optical_frame"
+
+    # 事件告警：人形出现 / 离开时 POST 一条 JSON 到这个地址。
+    # 任何收 webhook 的都行（ntfy、企业微信机器人、自己写的转发）。
+    # 只在"状态跳变"时发一次，不是每帧一条。留空 = 不发。
+    webhook: ""

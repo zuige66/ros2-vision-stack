@@ -17,15 +17,25 @@ import asyncio
 import hmac
 import json
 import os
+import re
 import socket
 import struct
+import subprocess
 import threading
 import time
+import urllib.request
 
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage
+
+# 检测结果发回 ROS 图，别的节点才订阅得到。vision_msgs 是独立 apt 包，
+# 没装就只丢这条能力（网页照常画框），不拖垮整个节点。
+try:
+    from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
+except ImportError:
+    Detection2DArray = None
 
 try:
     from aiohttp import web
@@ -63,6 +73,48 @@ def jpeg_size(buf):
     return 0, 0
 
 
+# ---------- V4L2 控件读写（走 v4l2-ctl） ----------
+# 为什么不自己写 ioctl：这几行要的就是"改一个值"，用 CLI 一行能跑、
+# 终端里能原样复现，出错时把 stderr 直接甩给前端，比包一层 struct 好排查。
+
+_CTRL_LINE = re.compile(r'^\s*(\S+)\s+(0x[0-9a-fA-F]+)\s+\((\w+)\)\s*:\s*(.+)$')
+
+
+def list_controls(device):
+    r = subprocess.run(
+        ['v4l2-ctl', '-d', device, '--list-ctrls'],
+        capture_output=True, text=True, timeout=5)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip() or 'v4l2-ctl 读控件失败')
+
+    ctrls = []
+    for line in r.stdout.splitlines():
+        m = _CTRL_LINE.match(line)
+        if not m:
+            continue
+        name, cid, ctype, rest = m.groups()
+        item = {'name': name, 'id': cid, 'type': ctype}
+        for kv in rest.split():
+            k, v = kv.split('=', 1) if '=' in kv else (kv, '')
+            try:
+                item[k] = int(v)
+            except ValueError:
+                item[k] = v
+        ctrls.append(item)
+    return ctrls
+
+
+def set_control(device, name, value):
+    # 名字进 argv 前先收口：只允许 V4L2 的符号名形态
+    if not re.fullmatch(r'[a-z0-9_]+', name):
+        raise ValueError('控件名只允许小写字母、数字、下划线')
+    r = subprocess.run(
+        ['v4l2-ctl', '-d', device, '-c', f'{name}={int(value)}'],
+        capture_output=True, text=True, timeout=5)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip() or 'v4l2-ctl 写控件失败')
+
+
 class ViewerNode(Node):
 
     def __init__(self):
@@ -87,9 +139,20 @@ class ViewerNode(Node):
         # 一旦要暴露到公网（内网穿透 / 端口映射），必须填一个，否则谁扫到
         # 端口谁就能看你家画面。
         self.token = str(self.declare_parameter('token', '').value or '')
+        # 下面三样都是"可选能力"，缺东西就退化，不影响纯预览。
+        # 采样设备：/api/controls 改曝光增益要用，和采集节点指向同一个。
+        self.device = str(self.declare_parameter('device', '/dev/video0').value)
+        # 检测结果发回 ROS 用的话题与 frame_id，和图像话题保持一致。
+        self.dets_topic = str(
+            self.declare_parameter('dets_topic', '/detections').value)
+        self.frame_id = str(
+            self.declare_parameter('frame_id', 'camera_optical_frame').value)
+        # 事件告警：人形出现/离开时 POST 一次这个地址（ntfy / 企业微信机器人等）。
+        # 留空 = 不发。看护那套"家属收推送"靠它，比上 MQTT 省事。
+        self.webhook = str(self.declare_parameter('webhook', '').value or '')
 
         self._cond = threading.Condition()
-        self._raw = None            # (jpeg bytes, lat_ms, recv_wall)
+        self._raw = None            # (jpeg, lat_ms, recv_wall, stamp)
         self._raw_seq = 0
         self._out = None            # (jpeg bytes, header bytes)
         self._version = 0
@@ -101,11 +164,24 @@ class ViewerNode(Node):
         self._infer_ms = 0.0
         self._push_times = []
         self._t0 = time.time()
+        self._last_frame_wall = 0.0
+        self._person = False        # 上一次的人形在场状态，只在跳变时告警
 
         # BEST_EFFORT + depth 1：和发布端保持一致，只留最新一帧。
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(
             CompressedImage, self.topic, self._on_image, qos)
+
+        # 检测结果也进 ROS 图，别只活在 WebSocket 的 JSON 头里。
+        # 同样 BEST_EFFORT + depth 1：订阅方要的是最新结果，不是历史队列。
+        self._det_pub = None
+        if Detection2DArray is not None:
+            self._det_pub = self.create_publisher(
+                Detection2DArray, self.dets_topic, qos)
+        else:
+            self.get_logger().warn(
+                '没装 vision_msgs，检测结果不会发到 ROS（网页照常画框）。'
+                '要发就： sudo apt install -y ros-$ROS_DISTRO-vision-msgs')
 
         self.get_logger().info(
             f'订阅 {self.topic}（BEST_EFFORT, depth=1），网页端口 {self.port}')
@@ -154,9 +230,10 @@ class ViewerNode(Node):
         lat_ms = (now_wall - stamp) * 1000.0 if stamp > 0 else -1.0
 
         with self._cond:
-            self._raw = (jpeg, lat_ms, now_wall)
+            self._raw = (jpeg, lat_ms, now_wall, msg.header.stamp)
             self._raw_seq += 1
             self._frames_in += 1
+            self._last_frame_wall = now_wall
             self._cond.notify()
 
     # ---------- 检测模型（可选） ----------
@@ -244,7 +321,7 @@ class ViewerNode(Node):
                     self._cond.wait(0.5)
                 if self._stopping:
                     return
-                jpeg, lat_ms, _ = self._raw
+                jpeg, lat_ms, _, stamp = self._raw
                 last_seq = self._raw_seq
 
             dets, w, h, infer_ms = [], 0, 0, 0.0
@@ -257,6 +334,8 @@ class ViewerNode(Node):
                         f'推理失败（这一帧跳过）：{exc}', throttle_duration_sec=5.0)
                 infer_ms = (time.perf_counter() - t0) * 1000.0
                 self._infer_ms = infer_ms
+                self._publish_dets(dets, stamp)
+                self._maybe_alert(dets)
 
             if w == 0 or h == 0:
                 w, h = jpeg_size(jpeg)
@@ -294,6 +373,101 @@ class ViewerNode(Node):
             return 0.0
         return (len(self._push_times) - 1) / span
 
+    # ---------- 检测结果 -> ROS 话题 ----------
+
+    def _publish_dets(self, dets, stamp):
+        """一帧一条 Detection2DArray，header.stamp 直接用原帧的。
+
+        用原帧时间戳而不是 now()：下游要做多传感器融合时，时间对不上的
+        检测框等于没有。
+        """
+        if self._det_pub is None:
+            return
+        msg = Detection2DArray()
+        msg.header.stamp = stamp
+        msg.header.frame_id = self.frame_id
+        for d in dets:
+            det = Detection2D()
+            # 注意：这里的坐标是**原图**像素，不是归一化值。
+            # 和网页 canvas 用同一套坐标，两边对得上。
+            det.bbox.center.position.x = (d['x1'] + d['x2']) / 2.0
+            det.bbox.center.position.y = (d['y1'] + d['y2']) / 2.0
+            det.bbox.size_x = d['x2'] - d['x1']
+            det.bbox.size_y = d['y2'] - d['y1']
+            hyp = ObjectHypothesisWithPose()
+            hyp.hypothesis.class_id = d['name']
+            hyp.hypothesis.score = d['conf']
+            det.results.append(hyp)
+            msg.detections.append(det)
+        self._det_pub.publish(msg)
+
+    # ---------- 事件告警 ----------
+
+    def _maybe_alert(self, dets):
+        """人形在场状态跳变时 POST 一次 webhook。
+
+        只报跳变不报持续：看护场景要的是"有人进来了"，不是每帧一条推送。
+        判据用 class 0（person），阈值沿用 conf 参数。
+        """
+        if not self.webhook:
+            return
+        people = [d for d in dets if d['cls'] == 0]
+        now_in = bool(people)
+        if now_in == self._person:
+            return
+        self._person = now_in
+        event = {
+            'event': 'person_in' if now_in else 'person_out',
+            't': round(time.time(), 3),
+            'n': len(people),
+            'conf': round(max((d['conf'] for d in people), default=0.0), 3),
+        }
+        threading.Thread(
+            target=self._post_alert, args=(event,), daemon=True).start()
+
+    def _post_alert(self, event):
+        body = json.dumps(event, ensure_ascii=False).encode()
+        req = urllib.request.Request(
+            self.webhook, data=body,
+            headers={'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=3) as r:
+                r.read(256)
+                self.get_logger().info(
+                    f'告警已发送：{event["event"]}（HTTP {r.status}）')
+        except Exception as exc:  # noqa: BLE001 - 告警失败不能影响推流
+            self.get_logger().warn(
+                f'告警发送失败：{exc}', throttle_duration_sec=30.0)
+
+    # ---------- 截图：服务端自己存一张 ----------
+
+    def annotate(self, jpeg, header):
+        """按页面同一套坐标在图上画框，给 /snapshot.jpg?box=1 用。
+
+        只在有人来要图时才算，不占推流路径。cv2 缺失就返回原图。
+        """
+        dets = (header or {}).get('dets') if isinstance(header, dict) else None
+        if not dets:
+            return jpeg
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            return jpeg
+        img = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return jpeg
+        for d in dets:
+            x1, y1, x2, y2 = (int(d['x1']), int(d['y1']),
+                              int(d['x2']), int(d['y2']))
+            cv2.rectangle(img, (x1, y1), (x2, y2), (80, 220, 100), 2)
+            label = f"{d['name']} {d['conf'] * 100:.0f}%"
+            cv2.putText(img, label, (x1 + 2, max(y1 - 6, 14)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (80, 220, 100), 1,
+                        cv2.LINE_AA)
+        ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        return buf.tobytes() if ok else jpeg
+
     # ---------- 供 HTTP 线程读取 ----------
 
     def snapshot(self):
@@ -317,6 +491,11 @@ class ViewerNode(Node):
                 # frames_in - frames_out 就是被合并掉的帧数。
                 'dropped': max(0, self._frames_in - self._frames_out),
                 'uptime_s': round(time.time() - self._t0, 1),
+                # 最后一帧是多久以前：外部探活靠它区分"进程活着"和"画面活着"。
+                # 从没收到过帧时给 -1，别用 0 冒充"刚收到"。
+                'last_frame_age_s': (
+                    round(time.time() - self._last_frame_wall, 2)
+                    if self._last_frame_wall else -1),
                 'bind': self.bind,
                 'port': self.port,
             }
@@ -357,8 +536,11 @@ class WebServer(threading.Thread):
                 text='需要访问令牌：在地址后面加 ?token=你的令牌\n')
 
         resp = await handler(request)
+        # 条件里必须比"值相不相等"，不能只看 Cookie 在不在：
+        # 换了令牌之后，旧 Cookie 一直存在，于是永远不重种，页面刷新就 401，
+        # WebSocket 那条路更是连改的机会都没有。
         if request.path == '/' and request.query.get('token') \
-                and not request.cookies.get('cam_token'):
+                and request.cookies.get('cam_token') != token:
             resp.set_cookie(
                 'cam_token', token, max_age=7 * 86400, httponly=True, samesite='Lax')
         return resp
@@ -368,6 +550,9 @@ class WebServer(threading.Thread):
         app.router.add_get('/', self._index)
         app.router.add_get('/ws', self._ws)
         app.router.add_get('/health', self._health)
+        app.router.add_get('/snapshot.jpg', self._snapshot)
+        app.router.add_get('/api/controls', self._controls_get)
+        app.router.add_put('/api/controls', self._controls_put)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         site = web.TCPSite(runner, self.node.bind, self.node.port)
@@ -404,6 +589,55 @@ class WebServer(threading.Thread):
 
     async def _health(self, request):
         return web.json_response(self.node.health())
+
+    async def _snapshot(self, request):
+        """最新一帧，服务端自己出图。
+
+        网页上的「截图」画的是浏览器 canvas，没人开页面就什么也没有。
+        告警推图、定时存证、别的地方要图，都走这里。
+        """
+        jpeg, header, _ = self.node.snapshot()
+        if jpeg is None:
+            return web.Response(
+                status=503, text='还没有画面\n', charset='utf-8')
+        if request.query.get('box'):
+            loop = asyncio.get_running_loop()
+            jpeg = await loop.run_in_executor(
+                None, self.node.annotate, jpeg, json.loads(header))
+        return web.Response(
+            body=jpeg, content_type='image/jpeg',
+            headers={'Cache-Control': 'no-store'})
+
+    # ---------- 摄像头控件（曝光 / 增益 / 对焦…） ----------
+
+    async def _controls_get(self, request):
+        loop = asyncio.get_running_loop()
+        try:
+            ctrls = await loop.run_in_executor(
+                None, list_controls, self.node.device)
+        except Exception as exc:  # noqa: BLE001 - 设备不在/没装 v4l-utils
+            return web.json_response({'error': str(exc)}, status=503)
+        return web.json_response({'device': self.node.device, 'controls': ctrls})
+
+    async def _controls_put(self, request):
+        try:
+            body = await request.json()
+            name, value = str(body['name']), int(body['value'])
+        except Exception:
+            return web.json_response(
+                {'error': '请求体要 {"name": "exposure_time_absolute", "value": 300}'},
+                status=400)
+
+        loop = asyncio.get_running_loop()
+        try:
+            await loop.run_in_executor(
+                None, set_control, self.node.device, name, value)
+            ctrls = await loop.run_in_executor(
+                None, list_controls, self.node.device)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({'error': str(exc)}, status=400)
+        # 回读整张表：写进去多少、驱动实际认多少，前端和终端看到的是同一份
+        return web.json_response({'device': self.node.device, 'controls': ctrls})
 
     async def _ws(self, request):
         ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=0)
