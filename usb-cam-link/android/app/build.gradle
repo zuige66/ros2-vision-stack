@@ -1,5 +1,6 @@
 apply plugin: 'com.android.application'
-// AGP 9 起内置 Kotlin 支持，不再应用 org.jetbrains.kotlin.android（与新 DSL 冲突）
+// AGP 9 内置 Kotlin 编译；Compose 编译器插件单独挂载（与 d/workplace/todo 同一套组合）
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 android {
     namespace = 'com.example.wheelcam'
@@ -9,8 +10,8 @@ android {
         applicationId = 'com.example.wheelcam'
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = '0.1.0'
+        versionCode = 2
+        versionName = '0.2.0'
     }
 
     buildTypes {
@@ -23,13 +24,29 @@ android {
         }
     }
 
+    buildFeatures {
+        compose = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
 
-// 刻意不声明任何第三方依赖：
-// 这个壳只用框架自带的 Activity / WebView / SharedPreferences，包体 ~200 KB。
 dependencies {
+    // 与 d/workplace/todo 同一套 Compose / M3E 版本，构建缓存与插件组合一致
+    def composeBom = platform('androidx.compose:compose-bom:2026.06.01')
+    implementation composeBom
+
+    implementation 'androidx.core:core-ktx:1.16.0'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3:1.5.0-alpha17'
+    implementation 'androidx.compose.material:material-icons-core'
+
+    debugImplementation 'androidx.compose.ui:ui-tooling'
 }

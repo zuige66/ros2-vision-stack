@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">看护摄像头</string>
+    <string name="about_title">关于</string>
 
     <!-- 设置页 -->
     <string name="setup_title">看护摄像头</string>

@@ -44,7 +44,7 @@
 | 项 | 选择 | 理由 |
 |---|---|---|
 | 形态 | 原生 Kotlin + WebView 壳 | 方案文档已定：一天能出可安装的 APK；页面逻辑（重连、HUD）已在前端 |
-| UI 框架 | **不引 AndroidX**，用框架自带 `Activity` + XML | 只有一个设置页和一个播放页，引 AndroidX 只为好看不划算，构建依赖最省 |
+| UI 框架 | **Jetpack Compose + Material 3 Expressive**（v0.2.0 起） | 与 `d/workplace/todo` 同一套组件与主题入口；早期零依赖 XML 版已退役，原因见第 10 节 |
 | 最低版本 | minSdk 24 / targetSdk 36 | 覆盖老机型；`usesCleartextTraffic` 阶段 1 需要 |
 | 构建 | Gradle 9.5 + AGP 9.3.1 + JDK 17 | 本机缓存已有，可离线构建；**必须显式设 `JAVA_HOME`**，否则会被 VS Code 的残缺 JRE 劫持（见踩坑记录） |
 | 依赖 | 零第三方依赖 | 壳应用没有引入必要 |
@@ -211,7 +211,58 @@ mixedContentMode = MIXED_CONTENT_COMPATIBILITY_MODE
 
 ---
 
-## 10. 后续（v0.2 起）
+## 10. UI 改版 v0.2.0（2026-12-07）
+
+### 做了什么
+
+| 页面 | 实现 |
+|---|---|
+| 设置页 | Compose M3 表单：地址/令牌 OutlinedTextField、测试连接（FilledTonalButton）、保存（Button）、结果卡片 |
+| 播放页 | 原生 FrameLayout 装 WebView，上面盖透明 ComposeView：右侧竖排「设置 / 暂停」，暂停态整屏遮罩，错误态 M3 卡片 |
+| 关于页 | 结构照搬 `d/workplace/todo` 的 AboutScreen：hero（镜头图形 + 版本）、应用/项目/开发者/隐私四组卡片、页脚 |
+
+技术栈与 todo 对齐：Compose BOM `2026.06.01`、material3 `1.5.0-alpha17`、
+`MaterialExpressiveTheme` + `MotionScheme.expressive()`、AGP 9.3.1 + compose 插件 2.4.10。
+
+### 暂停 = 断流（用户问的"暂停还耗不耗带宽"）
+
+实测（服务器侧 `ss -tin` 采样）：
+
+| 状态 | 18000 上的连接 | 10 秒下行字节 |
+|---|---|---|
+| 前台播放 | 1 条 ESTAB | **6,425,916 B（约 5.1 Mbps）** |
+| 按 HOME 退后台 | **0** | **0** |
+| 点「暂停」（跳 about:blank） | **0** | **0** |
+
+结论：只停渲染不关连接的话流量照走；现在暂停会销毁页面上下文与 WebSocket，
+frps 上连接消失，公网下行归零。代价是恢复要重新加载页面（约 1 秒）。
+注意设备端采集/编码仍在跑（本地 CPU 与相机不动），省的是公网与 4G 流量。
+
+### 踩坑（都写进代码注释了）
+
+1. **Compose 的 `AndroidView` 里创建 WebView，在这台设备上布局视口高度恒为 0**：
+   devtools 实测 `document.documentElement` 计算高度 0，连 `height:100vh` 都是 0，
+   页面 canvas 被压成 **1.45×1.45 像素**，整屏全黑。
+   换回原生 `FrameLayout` 装 WebView + `ComposeView` 只画浮层，立刻正常。
+2. **WebView 未完成布局就 load**：同样会把 canvas 算成 1 像素。现在 `loadWhenReady()`
+   轮询 `isAttachedToWindow && width>0 && height>0` 后再加载。
+3. **错误页会覆盖状态**：HTTP 401 之后 WebView 还会回调 `onReceivedError`，
+   不设 `Blocked` 守卫就会从"令牌错误"降级成"连接中断"并开始重试。
+4. **Chromium 默认错误页左上角有个安卓小图标**，很难看；主框架出错后跳 `about:blank` 顶掉它。
+5. APK 从 899 KB 涨到 **13 MB**（debug 含 Compose 调试工具），release 会小很多。
+
+### QA 钩子（仅 debug 包）
+
+```bash
+adb shell am start -n com.example.wheelcam/.SetupActivity -e screen about   # 关于页
+adb shell am start -n com.example.wheelcam/.SetupActivity --ez paused true  # 暂停态
+```
+
+这台 MIUI 拒绝 `adb shell input`（INJECT_EVENTS），点按无法自动化；按钮的**点击回调**
+因此只做了代码核对，状态与流量用上述钩子验证。
+
+## 11. 后续（v0.2 起）
+
 
 1. 阶段 2：设备端 H.264 硬编 → MediaMTX(WebRTC)，App 换播放地址即可，壳不用重写。
 2. 事件告警：服务端推送 → App 通知栏点开即看（需要 FCM 或厂商推送，工作量另算）。

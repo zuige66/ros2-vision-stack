@@ -585,17 +585,20 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 
 ## 九、安卓 App（家属端）
 
-网页是给调试和电脑看的；家属手机上装的是 `android/` 下的壳应用（包名 `com.example.wheelcam`）。
+网页是给调试和电脑看的；家属手机上装的是 `android/` 下的壳应用（包名 `com.example.wheelcam`，
+v0.2.0 起 UI 用 **Jetpack Compose + Material 3 Expressive** 重做）。
 它不重写播放器，只把网页装进全屏 WebView，再补上"家属不会操作"的那部分：
 
 | 能力 | 行为 |
 |---|---|
-| 首次配置 | 填服务器地址 + 令牌，保存后直接进画面，之后启动不再询问 |
-| 断线 | 自动重连，退避 3→5→8→10 秒，不设次数上限；遮罩显示原因与倒计时 |
-| 令牌错（401/403） | **停止**自动重试，提示去设置改令牌，避免重试风暴 |
+| 首次配置 | M3 表单填服务器地址 + 令牌，可先「测试连接」再保存，之后启动不再询问 |
+| 断线 | 自动重连，退避 3→5→8→10 秒，不设次数上限；错误卡显示原因与倒计时 |
+| 令牌错（401/403） | **停止**自动重试，卡片直接给「去设置」，避免重试风暴 |
 | 地址错（404） | 同上，提示检查地址 |
+| **暂停** | 右侧「暂停」按钮：跳 `about:blank` **断开视频流**，服务端连接归零、不耗流量；「继续观看」重新加载（约 1 秒） |
+| 关于 | M3E 关于页：版本、包名、项目仓库、开发者、隐私说明（结构参考 `d/workplace/todo`） |
 | 常亮 / 全屏 | 看多久都不熄屏；隐藏状态栏与导航栏 |
-| 前后台 | 退后台停解码（省电省流量），回前台自动续播 |
+| 前后台 | 退后台停解码并释放连接（实测 10 秒 0 字节），回前台自动续播 |
 
 构建（必须显式指定 JDK 17，否则会被 VS Code 的残缺 JRE 劫持）：
 
@@ -603,11 +606,15 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 cd usb-cam-link/android
 export JAVA_HOME=/path/to/jdk-17
 ./gradlew assembleDebug
-# 产物：app/build/outputs/apk/debug/app-debug.apk
+# 产物：app/build/outputs/apk/debug/app-debug.apk（debug 包约 13 MB，含 Compose 调试工具）
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 首次打开按提示填 `frp 映射后的公网地址` 与 `viewer.yaml` 里的 `token`，点「测试连接」确认再保存。
+
+> 调试钩子（仅 debug 包生效，release 忽略）：
+> `adb shell am start -n com.example.wheelcam/.SetupActivity -e screen about`
+> 直达关于页；`--ez paused true` 以暂停态启动，用来验证"零流量"。
 
 阶段 1 的前提没变：**设备端先把码率压到 1.7 Mbps 以内**（`-p width:=640 -p height:=480 -p fps:=15.0`），
 服务器出网 < 2 Mbps 时重连救不了，只会看到延迟越积越大。

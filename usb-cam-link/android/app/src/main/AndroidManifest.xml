@@ -35,6 +35,11 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/PlayerTheme" />
+
+        <activity
+            android:name=".AboutActivity"
+            android:exported="false"
+            android:label="@string/about_title" />
     </application>
 
 </manifest>
