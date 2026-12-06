@@ -24,7 +24,14 @@ ros2-vision-stack/
 
 ## 跑起来
 
-两个终端，缺一不可：
+一条命令（需要先 `colcon build` 并 source 安装目录）：
+
+```bash
+ros2 launch cam_viewer bringup.launch.py                # 采集 + 网页
+ros2 launch cam_viewer bringup.launch.py yolo:=true     # 再开检测
+```
+
+想各看各的日志，仍然两个终端：
 
 ```bash
 bash usb-cam-link/scripts/wsl/02_run_cam.sh            # A：采集
@@ -33,6 +40,9 @@ bash usb-cam-link/scripts/wsl/03_run_viewer.sh --yolo  # B：网页 + 检测
 
 浏览器开 `http://<本机IP>:8000`（去掉 `--yolo` 就是纯预览）。
 只有网页节点在跑时，页面会一直显示"等待第一帧"。
+
+网页工具条里还有「调参」：曝光/增益拖动即时生效（走 `v4l2-ctl`）。
+服务端也能直接出图：`curl 'localhost:8000/snapshot.jpg?box=1' -o snap.jpg`。
 
 树莓派上（Pi 4/22.04 或 Pi 5/24.04 都行）：
 

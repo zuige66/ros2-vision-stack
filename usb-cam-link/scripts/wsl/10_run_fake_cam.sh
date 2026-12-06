@@ -11,7 +11,7 @@
 # 注意：不要和 02_run_cam.sh 同时跑。同一个话题两个发布者，画面会来回跳。
 set -euo pipefail
 
-WORK="${WORK:-$HOME/usb-cam-link}"
+WORK="${WORK:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 PY="${WORK}/scripts/tests/fake_cam.py"
 
 if [ ! -f "$PY" ]; then
@@ -38,4 +38,4 @@ if [ -z "${ROS_LOCALHOST_ONLY:-}" ]; then
     export ROS_LOCALHOST_ONLY=1
 fi
 
-exec python3 "$PY" "$@"
+exec "${PYTHON:-/usr/bin/python3}" "$PY" "$@"

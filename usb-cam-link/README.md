@@ -130,10 +130,13 @@ usb-cam-link/
 │   │   ├── config/cam.yaml            全部参数，改完重启即可
 │   │   └── launch/cam.launch.py
 │   └── cam_viewer/                    [Python / ament_python]
-│       ├── cam_viewer/viewer_node.py  订阅 + 推理 worker + aiohttp 服务
-│       ├── cam_viewer/web/index.html  前端：canvas 画图 + 叠加框 + HUD
+│       ├── cam_viewer/viewer_node.py  订阅 + 推理 worker + aiohttp 服务（含 /snapshot.jpg、/api/controls）
+│       ├── cam_viewer/web/index.html  前端：canvas 画图 + 叠加框 + HUD + 调参面板
+│       ├── test/                      pytest：jpeg_size 解析、控件名校验（不需要设备）
 │       ├── config/viewer.yaml
-│       └── launch/viewer.launch.py
+│       └── launch/
+│           ├── viewer.launch.py
+│           └── bringup.launch.py      一条命令起采集 + 网页（yolo:=true 开检测）
 ├── scripts/
 │   ├── pc/attach_camera.ps1           Windows 侧把摄像头直通进 WSL
 │   ├── wsl/
@@ -159,6 +162,7 @@ usb-cam-link/
 │   │   ├── env.sh                     公共环境：按 /opt/ros/* 探测发行版（Humble/Jazzy 通用）
 │   │   ├── install_deps.sh            apt 运行时依赖（aiohttp/opencv/v4l-utils）
 │   │   ├── install_yolo.sh            torch + ultralytics + 权重（numpy 钉 <2）
+│   │   ├── export_onnx.sh             导出 ONNX / ncnn：Pi 上纯 CPU 推理快 2~3 倍
 │   │   ├── build.sh                   树莓派上编译
 │   │   ├── start_cam.sh               前台手动跑采集（调试）
 │   │   ├── start_viewer.sh            前台手动跑网页（调试）
@@ -167,6 +171,9 @@ usb-cam-link/
 │   │   ├── vision-viewer.service.in   网页服务模板
 │   │   ├── net_info.sh                局域网访问地址自检（IP/端口/防火墙/自测）
 │   │   └── cam_ctl.sh                 status/start/stop/restart/log/dev/url
+│   ├── relay/                        云端中转（跨网用，阶段 1 frp / 阶段 2 MediaMTX）
+│   │   ├── start_relay.sh            在 VPS 上起 frps 或 mediamtx
+│   │   └── push_h264.sh              设备端摄像头 -> H.264/MPEG-TS -> SRT 推流
 │   └── fetch_model.sh                 下载 yolov8n.pt
 └── docs/
     ├── images/                        README 用的两张实拍/截图
@@ -214,8 +221,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\pc\install_usbipd.ps1
 ### 第 1 步：装环境（只一次）
 
 ```bash
-# 在 WSL 的 Ubuntu 22.04 里
-cd /mnt/d/Workplace/robot/usb-cam-link
+# 在 Ubuntu 22.04 里（本项目现在就跑在 Linux 上，WSL2 与原生 Ubuntu 都行）
+cd ~/Workplaces/ros2/ros2-vision-stack/usb-cam-link
 
 # 装 ROS 2 Humble + 依赖。auto 会实测各镜像"真实 .deb 能否下载"再选源，
 # 系统源和 ROS 源一起换好（清华索引 200 但 .deb 403，会被自动跳过）
@@ -273,22 +280,30 @@ bash scripts/wsl/04_build_probe_only.sh
 bash scripts/wsl/01_sync_build.sh
 ```
 
-源码在 `D:\Workplace\robot\usb-cam-link`，编译在 `~/usb-cam-link`。
-**不在 `/mnt/d` 下直接编译**：跨文件系统的 9p 挂载对 inode 和权限支持不全，慢且容易出怪问题。
+源码就是仓库本身，编译**就地**做（产物落在 `ros2_ws/{build,install,log}`，已被 `.gitignore` 忽略）。
+脚本仍然支持"从别处同步再编译"的老用法，但只有 `PROJECT_SRC` 与 `WORK` 不同时才会 rsync。
+
+> 早年这套流程是"源码在 Windows 的 D 盘、编译在 WSL 家目录"，因为跨文件系统的
+> 9p 挂载对 inode 和权限支持不全、慢且容易出怪问题。现在项目自己就在 Linux 上，那层同步没必要了。
 
 ### 第 4 步：跑起来
 
-两个终端：
+一条命令起整条链路（采集 + 网页，可选检测）：
 
 ```bash
-# 终端 A
-bash ~/usb-cam-link/scripts/wsl/02_run_cam.sh
-
-# 终端 B
-bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh
+source ~/Workplaces/ros2/ros2-vision-stack/usb-cam-link/ros2_ws/install/setup.bash
+ros2 launch cam_viewer bringup.launch.py               # 纯预览
+ros2 launch cam_viewer bringup.launch.py yolo:=true    # 带检测
+ros2 launch cam_viewer bringup.launch.py width:=640 height:=480 fps:=15   # 省流量
 ```
 
 浏览器打开 <http://localhost:8000>。
+
+想分别控制两个节点（各看各的日志）仍然可以开两个终端：
+
+```bash
+bash ~/Workplaces/ros2/ros2-vision-stack/usb-cam-link/scripts/wsl/02_run_cam.sh
+bash ~/Workplaces/ros2/ros2-vision-stack/usb-cam-link/scripts/wsl/03_run_viewer.sh
 
 画面下方有一条工具条，鼠标直接用：
 
@@ -297,11 +312,23 @@ bash ~/usb-cam-link/scripts/wsl/03_run_viewer.sh
 | 全屏 | 全屏的是整个舞台而不是只有画面，所以全屏中工具条仍可点；Esc 退出 |
 | 检测框 | 显示/隐藏 YOLO 框，开着是绿色。关掉后右上角目标统计照常更新 |
 | 详情 | 原始帧 header + `/health`，排查时不用开终端 |
+| 调参 | 曝光 / 增益 / 亮度等 V4L2 控件，**滑条拖动即时生效**，值从驱动回读。以前改这些要编辑 yaml 再重启，树莓派上等于断流几秒。面板底部还有「服务端截图」 |
 | 截图 | 存 `cam_YYYYMMDD_HHMMSS.png`，**含检测框**，所见即所得 |
 | 录制 | 开始/停止，存 `cam_YYYYMMDD_HHMMSS.webm`，录制中按钮上走秒 |
 
-> 快捷键 `F` / `B` / `I` 仍然保留，但它依赖页面有焦点——切过窗口、点过地址栏之后
+> 快捷键 `F` / `B` / `I` / `T` 仍然保留，但它依赖页面有焦点——切过窗口、点过地址栏之后
 > 就收不到 `keydown` 了。这就是这几个动作都做成按钮的原因。
+>
+> 调参面板的控件表是**驱动给的**（`v4l2-ctl --list-ctrls`），换一颗摄像头滑条自己就跟着变，
+> 不用在前端维护"哪个模组支持什么"。同一套接口也从命令行能调：
+>
+> ```bash
+> curl -s localhost:8000/api/controls | python3 -m json.tool | head -30
+> curl -s -X PUT localhost:8000/api/controls \
+>      -H 'Content-Type: application/json' \
+>      -d '{"name":"brightness","value":0}'
+> curl -s 'localhost:8000/snapshot.jpg?box=1' -o snap.jpg   # 服务端出图，带框
+> ```
 
 ### 第 5 步：先分段验，再判断是谁的问题
 
@@ -394,6 +421,31 @@ curl -s localhost:8000/health    # "detector":true 就是权重加载成功
 | `conf` | 0.4 | 低于它的框不画。误检多提到 0.5，漏检多降到 0.3 |
 | `classes_csv` | 空 | 只检某几类：`"0"` 只检人，`"0,2,3"` 人/车/摩托。留空 = COCO 80 类全检 |
 | `threads` | 4 | torch 线程数，按物理核给 |
+
+**检测结果同时进 ROS 图**（可选，别的节点要订阅它才装）：
+
+```bash
+sudo apt install -y ros-$ROS_DISTRO-vision-msgs
+ros2 topic echo /detections --once
+```
+
+一帧一条 `vision_msgs/Detection2DArray`。两个细节：
+
+- `header.stamp` 用**原帧时间戳**，不是推理完成时刻——下游做多传感器融合时时间对不上等于没用
+- `bbox` 坐标是**原图像素**，不是归一化值，和网页 canvas 用同一套坐标
+
+没装这个包时节点照常跑，只在启动日志里说一句，网页画框完全不受影响。
+
+**事件告警**（可选，看护场景用）：`viewer.yaml` 里把 `webhook` 填成任意收 POST 的地址
+（ntfy、企业微信机器人、自己写的转发都行），人形出现/离开各发一条 JSON：
+
+```bash
+curl -s localhost:8000/health | grep -o '"detector":[a-z]*'
+# viewer.yaml: webhook: "http://127.0.0.1:9000/hook"  → 收到
+# {"event":"person_in","t":1796567083.18,"n":1,"conf":0.91}
+```
+
+只在**状态跳变**时发，不是每帧一条——看护要的是"有人进来了"，不是推送刷屏。
 
 **开检测后帧率会降，这是设计如此，不是卡住了**：推理 worker 只取最新一帧、不排队
 （`/health` 里的 `dropped` 就是这个差值），所以页面帧率 = **min(采集帧率, 推理帧率)**。
@@ -509,6 +561,7 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | `reconnect_interval` | 1.0 | 重连重试间隔（秒） |
 | `reconnect_after_errors` | 20 | 连续多少次取帧失败判定掉线；**帧超时不计**，那是正常空转 |
 | `reconnect_scan` | true | 重连时扫 `/dev/video0..9`，插到另一个 USB 口也能认出来 |
+| `stall_timeout` | 10.0 | **卡死判定**：多少秒没有任何帧就重开设备，0 = 关掉。和"拔掉"不是一回事——拔了会报错，挂死不报错 |
 
 > **热插拔**：`reconnect: true`（默认）时拔掉摄像头，进程**不退出**，只打一行
 > `设备掉线，已释放 /dev/video0，等待重新插入`，然后每秒试一次。插回去（或换一颗
@@ -532,6 +585,11 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | `classes_csv` | `""` | 只检指定类别，如 `"0"` 只看人；留空 = 80 类全检 |
 | `threads` | 4 | torch 线程数，按物理核给 |
 | `port`/`bind` | 8000 / `0.0.0.0` | 改成 `127.0.0.1` 就只允许本机访问 |
+| `token` | 空 | 空 = 不校验；穿透/映射到公网前必须填 |
+| `device` | `/dev/video0` | `/api/controls` 读写 V4L2 控件用，和采集节点同一个 |
+| `dets_topic` | `/detections` | 检测结果发 `vision_msgs/Detection2DArray` 的话题名；没装 vision_msgs 就不发 |
+| `frame_id` | `camera_optical_frame` | 检测消息的坐标系，和图像一致 |
+| `webhook` | 空 | 人形出现/离开时 POST 一条 JSON；留空不发 |
 
 ## 七、排障
 
