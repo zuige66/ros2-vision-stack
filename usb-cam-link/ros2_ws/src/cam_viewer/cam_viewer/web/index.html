@@ -340,6 +340,87 @@
     .toolbar button { padding: 6px 9px; font-size: 11px; }
     .details { bottom: 66px; }
   }
+
+  /* 手机竖屏（App 里就是这个宽度）：把 HUD 压到两行，别让统计块占掉半屏。
+     只留 渲染 / 端到端 / 码率 / 清晰度 四个最关键指标，其余交给「详情」。
+     工具条从 3×2 网格收成单行胶囊，页脚只留实时状态。 */
+  @media (max-width: 640px) {
+    header {
+      padding: 6px 10px;
+      gap: 6px;
+      border-bottom: 0;
+      background: transparent;
+      width: 100%;
+      min-width: 0;
+    }
+    .brand h1 { font-size: 13px; }
+    .stats {
+      flex: 1 1 100%;
+      min-width: 0;
+      width: 100%;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      gap: 4px;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .stats::-webkit-scrollbar { display: none; }
+    .chip {
+      padding: 2px 7px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--panel);
+      font-size: 10px;
+      gap: 4px;
+    }
+    .chip b { font-size: 11px; }
+    /* 窄屏不按"最长可能值"占位，按常见位数收窄，四个指标才放得下 */
+    #s-fps   { min-width: 2ch; }
+    #s-lat   { min-width: 3ch; }
+    #s-rate  { min-width: 4ch; }
+    #s-sharp { min-width: 2ch; }
+    #s-verdict { min-width: 0; }
+    /* 只留 渲染 / 端到端 / 码率 / 清晰度；帧、推理、目标、丢帧 手机上不显示 */
+    .stats .chip:nth-child(4),
+    .stats .chip:nth-child(6),
+    .stats .chip:nth-child(7),
+    .stats .chip:nth-child(8) { display: none; }
+
+    footer {
+      padding: 5px 10px;
+      border-top: 0;
+      font-size: 10px;
+      min-width: 0;
+    }
+    #hint { display: none; }
+    footer .status {
+      gap: 10px;
+      min-width: 0;
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+    /* 手机上只留 收/发 与 连接，服务端丢弃交给「详情」 */
+    footer .status span:nth-child(4) { display: none; }
+
+    .toolbar {
+      gap: 2px;
+      padding: 4px;
+      bottom: 8px;
+      max-width: calc(100% - 16px);
+      flex-wrap: nowrap;
+    }
+    .toolbar button {
+      padding: 8px 9px;
+      font-size: 10px;
+      gap: 0;
+    }
+    /* 手机竖屏只显示图标（长按有 title 提示），六个文字标签会把工具条撑出屏幕 */
+    .toolbar button span,
+    .toolbar #tb-rec span { display: none; min-width: 0; }
+    .toolbar button svg { width: 18px; height: 18px; }
+    .details { bottom: 56px; }
+  }
 </style>
 </head>
 <body>

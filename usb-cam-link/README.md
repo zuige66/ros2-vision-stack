@@ -599,7 +599,7 @@ UI 用 Jetpack Compose + Material 3 Expressive）。
 | 令牌错（401/403） | **停止**自动重试，卡片直接给「去设置」，避免重试风暴 |
 | 地址错（404） | 同上，提示检查地址 |
 | **暂停** | 画面右侧「暂停」：跳 `about:blank` **断开视频流**，服务端连接归零、不耗流量；「继续观看」重新加载（约 1 秒） |
-| 关于 | M3E 关于页：版本、包名、仓库、开发者、隐私说明（结构参考 `d/workplace/todo`） |
+| 关于 | 与 `d/workplace/todo` 的 AboutScreen 同款：mesh 渐变 hero + 下拉内容覆盖 + 开发者卡片（真头像、点开展开）+ 应用/项目卡片 |
 | 常亮 | 看多久都不熄屏；转屏不重建 WebView |
 
 构建（必须显式指定 JDK 17，否则会被 VS Code 的残缺 JRE 劫持）：
@@ -622,8 +622,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 > 只在确认端口没暴露时这么做。
 
 > 调试钩子（仅 debug 包生效，release 忽略）：
-> `adb shell am start -n com.example.wheelcam/.SetupActivity -e screen about`
-> 直达关于页；`--ez paused true` 以暂停态启动，用来验证"零流量"。
+> `adb shell am start -n com.example.wheelcam/.MainActivity -e screen about`
+> 直达关于页（`setup` / `info` 同理）；`--ez paused true` 以暂停态启动，用来验证"零流量"。
+
+网页在手机竖屏（≤640px）下另有一套紧凑 HUD：指标只留 渲染 / 端到端 / 码率 / 清晰度 四个胶囊，
+工具条收成单行图标（长按有提示），页脚只留 收/发 与 连接。桌面宽度保持原样。
 
 阶段 1 的前提没变：**设备端先把码率压到 1.7 Mbps 以内**（`-p width:=640 -p height:=480 -p fps:=15.0`），
 服务器出网 < 2 Mbps 时重连救不了，只会看到延迟越积越大。

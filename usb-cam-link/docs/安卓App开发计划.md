@@ -284,7 +284,30 @@ adb shell am start -n com.example.wheelcam/.SetupActivity --ez paused true  # �
    避免顶栏还显示"连接中"。
 5. 调试钩子扩展：`-e screen setup|about|info`、`--ez paused true`（仅 debug 包）。
 
+### 关于页与网页 HUD（2026-12-07 续）
+
+**关于页**按 `d/workplace/todo` 的 AboutScreen 逐项照搬，只换文案：
+
+- 固定 hero（logo 96dp + 应用名 30sp + 版本 15sp）+ mesh 渐变背景（四个游走光斑，18s 换色）；
+- 列表顶部留 hero 高度的空位，内容滚动时从下面把 hero「盖住」，hero 同时淡出并缩到 90%；
+- 卡片用 `primaryContainer` + `extraLarge` 圆角，行用 `ListItem`（分隔线左右缩进 16dp），
+  分区标题 `titleSmall` + `primary` + Bold；
+- 开发者卡片用真头像 `dev_avatar.jpg`（56dp 圆裁），点整卡弹性展开 GitHub / 博客两个外链。
+
+**网页 HUD** 在 `≤640px` 下新增一套紧凑规则（桌面不变）：
+
+| 区域 | 改法 |
+|---|---|
+| 指标 | 从 3 行 8 个块压成 **1 行 4 个胶囊**（渲染 / 端到端 / 码率 / 清晰度），其余交给「详情」 |
+| 工具条 | 3×2 网格 → **单行图标**（长按有 title），不再撑出屏幕 |
+| 页脚 | 隐藏长提示句与「服务端丢弃」，只留 收/发 与 连接 |
+
+踩坑：给 `.stats` 加 `nowrap` 后整页横向溢出（flex 子项默认 `min-width:auto`），
+必须同时 `min-width: 0`；`#tb-rec span` 有 `min-width: 3.4em`，只写 `.toolbar button span{display:none}`
+压不住它（ID 选择器优先级更高），要显式覆盖。
+
 ## 12. 后续（v0.2 起）
+
 
 
 
