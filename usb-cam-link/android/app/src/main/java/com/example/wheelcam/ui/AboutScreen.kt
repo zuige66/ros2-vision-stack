@@ -220,8 +220,6 @@ fun AboutScreen() {
                     AboutDivider()
                     InfoRow("包名", packageInfo.packageName)
                     AboutDivider()
-                    InfoRow("分发方式", "本地侧载（未上架）")
-                    AboutDivider()
                     UpdateRow(
                         checking = checking,
                         checked = checkedOnce,
@@ -315,7 +313,7 @@ fun AboutScreen() {
                     modifier = Modifier.size(96.dp),
                 )
                 Text(
-                    "看护摄像头",
+                    "远程画面",
                     modifier = Modifier.padding(top = 18.dp),
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
