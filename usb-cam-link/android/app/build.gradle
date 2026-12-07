@@ -3,11 +3,11 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 android {
-    namespace = 'com.example.wheelcam'
+    namespace = 'com.example.remoteview'
     compileSdk = 36
 
     defaultConfig {
-        applicationId = 'com.example.wheelcam'
+        applicationId = 'com.example.remoteview'
         minSdk = 24
         targetSdk = 36
         versionCode = 5

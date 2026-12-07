@@ -1,4 +1,4 @@
-package com.example.wheelcam.ui.theme
+package com.example.remoteview.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,10 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 看护端的 M3E（Material 3 Expressive）主题。
+ * 远程画面端的 M3E（Material 3 Expressive）主题。
  *
  * 与 d/workplace/todo 用同一套主题入口（[MaterialExpressiveTheme] + [MotionScheme.expressive]），
- * 但这里只保留一套「青碧」配色：看护场景不需要换肤，画面本身才是主角，
+ * 但这里只保留一套「青碧」配色：家属查看场景不需要换肤，画面本身才是主角，
  * 界面颜色越安静越好。
  */
 
@@ -104,7 +104,7 @@ private val WheelTypography: Typography = Typography().let { t ->
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun WheelCamTheme(
+fun RemoteViewTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {

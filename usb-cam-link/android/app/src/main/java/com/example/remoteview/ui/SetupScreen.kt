@@ -1,4 +1,4 @@
-package com.example.wheelcam.ui
+package com.example.remoteview.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement

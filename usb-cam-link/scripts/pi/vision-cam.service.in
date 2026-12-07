@@ -1,7 +1,7 @@
 [Unit]
 # 树莓派端采集节点（用户级 systemd 服务）
 # @PROJECT@ / @HOME@ / @ROS_SETUP@ / @ROS_LOCALHOST_ONLY@ 由 install_service.sh 安装时替换
-Description=usb_cam - USB 摄像头 V4L2 采集节点
+Description=usb_cam - 摄像头 V4L2 采集节点
 Documentation=file://@PROJECT@/docs/树莓派部署.md
 After=network-online.target
 Wants=network-online.target

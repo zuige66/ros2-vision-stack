@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    把 USB 摄像头从 Windows 直通到 WSL2（基于 usbipd-win）。
+    把摄像头从 Windows 直通到 WSL2（基于 usbipd-win）。
 
 .DESCRIPTION
     WSL2 是轻量虚拟机，看不到 Windows 的 USB 设备。必须用 usbipd-win 把设备"借"过去：

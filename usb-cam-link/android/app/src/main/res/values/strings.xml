@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">看护摄像头</string>
+    <string name="app_name">远程画面</string>
     <string name="about_title">关于</string>
 
     <!-- 设置页 -->
-    <string name="setup_title">看护摄像头</string>
+    <string name="setup_title">远程画面</string>
     <string name="setup_title_edit">连接设置</string>
     <string name="setup_subtitle">填一次，之后打开就直接看画面。</string>
     <string name="label_url">服务器地址</string>

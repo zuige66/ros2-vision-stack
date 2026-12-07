@@ -1,8 +1,8 @@
 # ros2-vision-stack
 
-**USB 摄像头 → V4L2 → ROS 2 →（可选）YOLOv8 → 浏览器实时画面。**
+**远程画面：摄像头 → V4L2 → ROS 2 →（可选）YOLOv8 → 浏览器实时画面。**
 
-插一颗免驱 USB 摄像头，局域网里任何设备打开网页就能看到画面；再开一个参数，
+插一颗免驱摄像头，局域网里任何设备打开网页就能看到画面；再开一个参数，
 画面里的人、键盘、杯子会被 YOLOv8 框出来。客户端不装任何东西。
 
 <img src="usb-cam-link/docs/images/yolo-view.jpg" width="720" alt="浏览器里的实时画面与检测框">
@@ -48,11 +48,18 @@ bash usb-cam-link/scripts/pi/start_viewer.sh
 1280×720 @ 20 fps，每帧约 57 KB（≈9 Mbps），局域网直连；YOLOv8n 在 GTX 1060 上
 **29~32 ms/帧**，同机纯 CPU 要 565 ms。Pi 5 纯 CPU 约 5~8 fps。
 
+## 家属端 App
+
+`usb-cam-link/android/` 是「远程画面」App（包名 `com.example.remoteview`），把网页装进 WebView，
+补上导航、设置、断线重连和关于页。画面工具条里的截图/录像**只存手机本地**
+（`Pictures/远程画面/`、`Movies/远程画面/`），服务端不保存任何图片或录像。
+
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
 | [`usb-cam-link/README.md`](usb-cam-link/README.md) | 完整说明：架构、参数、排障表、WSL 与树莓派全流程 |
+| [`docs/远程画面技术路线.md`](usb-cam-link/docs/远程画面技术路线.md) | 产品路线与方案选型 |
 | [`docs/树莓派部署.md`](usb-cam-link/docs/树莓派部署.md) | 上电即出画面、开机自启、局域网访问 |
 | [`docs/常用命令.md`](usb-cam-link/docs/常用命令.md) | 日常只用这一页 |
 | [`docs/设计说明.md`](usb-cam-link/docs/设计说明.md) | 每条技术取舍的实测依据 |

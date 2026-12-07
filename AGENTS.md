@@ -6,7 +6,7 @@
 
 ## 1. 项目是什么
 
-家庭看护摄像头链路：Ubuntu 上的 USB 摄像头 → ROS 2 采集节点 → 网页播放器（HTTP + WebSocket）→
+远程画面链路：Ubuntu 上的摄像头 → ROS 2 采集节点 → 网页播放器（HTTP + WebSocket）→
 frp 公网映射 → 家属手机上的 Android 壳应用。
 
 ```
@@ -84,8 +84,8 @@ systemd-run --user --collect --unit=camviewer --setenv=DDS_LOCAL=0 \
 ### debug 启动参数（仅 debug 包生效）
 
 ```bash
-adb shell am start -n com.example.wheelcam/.MainActivity -e screen setup|about|info
-adb shell am start -n com.example.wheelcam/.MainActivity --ez paused true   # 验证零流量
+adb shell am start -n com.example.remoteview/.MainActivity -e screen setup|about|info
+adb shell am start -n com.example.remoteview/.MainActivity --ez paused true   # 验证零流量
 ```
 
 release 包忽略这些参数（`isDebuggable()` 门控）。
@@ -98,6 +98,11 @@ release 包忽略这些参数（`isDebuggable()` 门控）。
   用 `systemctl --user` 查；设备重启后需登录才会起（`linger=no`）。
 - 公网入口：`http://8.219.255.21:18000`，健康检查 `/health` 免令牌。
 - 浏览器打开要带 `?token=`，首次通过种 7 天 Cookie；App 自动拼。
+- 截图/录像**只落手机**，不上传服务端：Android 10+ 走 MediaStore，
+  `Pictures/远程画面/` 与 `Movies/远程画面/`；Android 9 及以下写应用外部私有目录。
+  桥接名 `RemoteViewCapture`，实现见 `CaptureBridge.kt`；桌面浏览器仍走 `<a download>`。
+- 包名 `com.example.remoteview`（2026-12-07 由 `com.example.wheelcam` 改来）：
+  换包后手机上属于另一个 App，旧配置不迁移；历史验收记录里的旧包名是当时的事实，不要回改。
 
 ## 5. 已知坑（都踩过）
 
@@ -123,7 +128,7 @@ release 包忽略这些参数（`isDebuggable()` 门控）。
 2. 需要发版时 **升版本号**（`versionCode` / `versionName`），构建 `assembleRelease`。
    注意：同版本号替换资产，老用户不会收到更新提示（检查更新比的是版本号）。
 3. 提交并推送 `main`，打 tag `vX.Y.Z`（网络不稳时 GitHub 建 Release 会自动建 tag）。
-4. 建 Release 并附 APK，资产名 `wheelcam-X.Y.Z.apk`：
+4. 建 Release 并附 APK，资产名 `远程画面-X.Y.Z.apk`：
    `POST /repos/zuige66/ros2-vision-stack/releases`，
    再 `POST <upload_url>?name=...` 上传（`Content-Type: application/vnd.android.package-archive`）。
 5. GitHub API 需要 PAT（只走环境变量/本机凭据，不要写进仓库）。

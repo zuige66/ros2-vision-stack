@@ -1,6 +1,6 @@
-# USB 摄像头 → ROS 2 → YOLOv8 → 浏览器实时画面
+# 远程画面 → ROS 2 → YOLOv8 → 浏览器实时画面
 
-**USB 摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble →（可选）YOLOv8 → WebSocket → 浏览器 canvas**
+**远程画面：摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble →（可选）YOLOv8 → WebSocket → 浏览器 canvas**
 
 稳定 20 fps 出流 ｜ 推理 29 ms/帧 ｜ 局域网浏览器零安装 ｜ 不写内核模块
 
@@ -8,7 +8,7 @@
 
 **仓库**：https://github.com/zuige66/ros2-vision-stack.git
 
-一台机器接 USB 摄像头做采集，任何有浏览器的设备打开网址就能看到画面；
+一台机器接摄像头做采集，任何有浏览器的设备打开网址就能看到画面；
 再开一个参数，画面里的东西会被 YOLOv8 认出来——框、类别、置信度都在浏览器里实时画。
 面向 Ubuntu 22.04，开发在 WSL2，也可直接跑在原生 Ubuntu（本文档的实拍就是这样跑的），
 最终部署到树莓派。不写内核模块，用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
@@ -31,7 +31,7 @@
 框和标签是前端 canvas 画的，图像本身不二次编码，所以延迟和纯预览时一样。
 标签里的百分比是置信度，画面暗到只有键盘轮廓时它仍能认出来（`keyboard 79%`）。
 
-本机实测（Ubuntu 22.04 台式机 + USB 摄像头 + GTX 1060）：
+本机实测（Ubuntu 22.04 台式机 + 摄像头 + GTX 1060）：
 
 | 指标 | 实测值 |
 |---|---|
@@ -89,7 +89,7 @@ v4l2-ctl --list-devices                 # 看到 driver name 与 bus info
 
 ```
 ┌──────────── Windows ─────────────┐      ┌───────── WSL2 / Ubuntu 22.04 ─────────┐
-│ USB 摄像头  FHD C3 Camera        │      │                                      │
+│ 摄像头      FHD C3 Camera        │      │                                      │
 │   VID 32E6 / PID 9221            │      │  /dev/video0                         │
 │        │ usbipd-win 转发          │      │      │ V4L2: ioctl + mmap + poll     │
 └────────┼─────────────────────────┘      │      ▼                               │
@@ -179,7 +179,7 @@ usb-cam-link/
 
 ## 四、快速开始（WSL2）
 
-前提：Windows 11 + WSL2 + **Ubuntu-22.04** 发行版 + 插着 USB 摄像头。
+前提：Windows 11 + WSL2 + **Ubuntu-22.04** 发行版 + 插着摄像头。
 
 ### 第 0 步：装 usbipd-win（只一次）
 
@@ -585,7 +585,7 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 
 ## 九、安卓 App（家属端）
 
-网页是给调试和电脑看的；家属手机上装的是 `android/` 下的壳应用（包名 `com.example.wheelcam`，
+网页是给调试和电脑看的；家属手机上装的是 `android/` 下的壳应用（包名 `com.example.remoteview`，
 v0.3.0 起是**单 Activity + 上下导航**：顶栏标题/状态/感叹号，底栏「画面 / 连接 / 关于」，
 UI 用 Jetpack Compose + Material 3 Expressive）。
 它不重写播放器，只把网页装进全屏 WebView，再补上"家属不会操作"的那部分：
@@ -602,6 +602,14 @@ UI 用 Jetpack Compose + Material 3 Expressive）。
 | **暂停** | 画面**右下角**「暂停」：跳 `about:blank` **断开视频流**，服务端连接归零、不耗流量；「继续观看」重新加载（约 1 秒） |
 | 关于 | 与 `d/workplace/todo` 同款且**无顶栏**：mesh 渐变 hero + 下拉内容覆盖 + 开发者卡片 + 应用/项目卡片 + 检查更新 |
 | 常亮 | 看多久都不熄屏；转屏不重建 WebView |
+| **截图 / 录制** | 画面工具条的相机 / 录制按钮：截图存 `Pictures/远程画面/`，录像存 `Movies/远程画面/`，文件名 `远程画面_时间戳.png/.webm`；**只存手机，不上传服务器** |
+
+App 里截图/录制走 `RemoteViewCapture` JS Bridge：canvas 的 blob 转 base64 分片交给原生写 MediaStore
+（Android 9 及以下写应用外部私有目录，免存储权限）。桌面浏览器没有这个对象，仍走原来的
+`<a download>`。录制期间不要切页或按暂停——页面卸载会让最后一片分片来不及写完。
+
+> **改名提示**：包名已从 `com.example.wheelcam` 改为 `com.example.remoteview`，手机上是另一个 App，
+> 旧的地址和令牌不迁移，需要重新填一次；旧包不会自动卸载。版本号仍为 v0.3.2。
 
 构建（必须显式指定 JDK 17，否则会被 VS Code 的残缺 JRE 劫持）：
 
@@ -623,7 +631,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 > 只在确认端口没暴露时这么做。
 
 > 调试钩子（仅 debug 包生效，release 忽略）：
-> `adb shell am start -n com.example.wheelcam/.MainActivity -e screen about`
+> `adb shell am start -n com.example.remoteview/.MainActivity -e screen about`
 > 直达关于页（`setup` / `info` 同理）；`--ez paused true` 以暂停态启动，用来验证"零流量"。
 
 网页在 2026-12-07 整体重做，改为 **Google 官方 Material Web Components**（`@material/web` 2.5，

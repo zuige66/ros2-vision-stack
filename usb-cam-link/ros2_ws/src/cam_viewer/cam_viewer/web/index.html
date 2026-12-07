@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>USB 摄像头 · 实时画面</title>
+<title>远程画面 · 实时画面</title>
 <style>
 
   :root {
@@ -188,7 +188,7 @@
 
 <div class="app">
   <header>
-    <h1>看护摄像头</h1>
+    <h1>远程画面</h1>
     <div class="metrics">
       <span><b id="s-fps">--</b> fps</span>
       <span><b id="s-rate">--</b> Mbps</span>
@@ -642,6 +642,31 @@
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
+  // App 的 WebView 里 blob: 下载不会触发系统下载，改走原生桥接落盘。
+  // 桌面浏览器没有这个对象，行为完全不变。
+  const captureBridge = window.RemoteViewCapture || null;
+
+  function blobToBase64(blob) {
+    if (blob.arrayBuffer) {
+      return blob.arrayBuffer().then((buf) => {
+        const bytes = new Uint8Array(buf);
+        const CHUNK = 8192;   // 一次 apply 的元素数，超过会栈溢出
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += CHUNK) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+        }
+        return btoa(bin);
+      });
+    }
+    // 老 WebView 没有 Blob.arrayBuffer()，退回 FileReader
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+      fr.onerror = () => reject(fr.error || new Error('FileReader 失败'));
+      fr.readAsDataURL(blob);
+    });
+  }
+
   function toggleBoxes() {
     showBoxes = !showBoxes;
     tb.boxes.classList.toggle('on', showBoxes);
@@ -675,8 +700,17 @@
     // 截图取的是画布本身，所以检测框会一起被存下来（和眼睛看到的一致）
     canvas.toBlob((blob) => {
       if (!blob) { toast('截图失败', true); return; }
-      saveBlob(blob, `cam_${stamp()}.png`);
-      toast(`已保存截图 ${(blob.size / 1024).toFixed(0)}KB`);
+      const name = `远程画面_${stamp()}.png`;
+      const size = (blob.size / 1024).toFixed(0);
+      if (!captureBridge) {
+        saveBlob(blob, name);
+        toast(`已下载截图 ${size}KB`);
+        return;
+      }
+      blobToBase64(blob).then((b64) => {
+        const ok = captureBridge.saveSnapshot(name, b64);
+        toast(ok ? `截图已存到 远程画面/（${size}KB）` : '截图保存失败', !ok);
+      }).catch((e) => toast('截图保存失败：' + e.message, true));
     }, 'image/png');
   }
 
@@ -689,6 +723,9 @@
   function recLabel(text) {
     tb.rec.setAttribute('title', text); tb.rec.setAttribute('aria-label', text);
   }
+
+  let recSessionId = '';
+  let appendChain = Promise.resolve();
 
   function toggleRecord() {
     if (rec && rec.state !== 'inactive') { rec.stop(); return; }
@@ -705,6 +742,8 @@
 
     const stream = canvas.captureStream(30);
     recChunks = [];
+    recSessionId = '';
+    appendChain = Promise.resolve();
     try {
       rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
     } catch (err) {
@@ -713,17 +752,48 @@
       return;
     }
 
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+    if (captureBridge) {
+      recSessionId = captureBridge.beginRecording(`远程画面_${stamp()}.webm`, mime);
+      if (!recSessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        rec = null;
+        toast('录制被拒绝：请在 App 的画面页操作', true);
+        return;
+      }
+    }
+
+    rec.ondataavailable = (e) => {
+      if (!e.data || !e.data.size) return;
+      if (!recSessionId) { recChunks.push(e.data); return; }
+      // arrayBuffer() 是异步的：串成 Promise 链，保证分片按录制顺序写入
+      const id = recSessionId;
+      appendChain = appendChain
+        .then(() => blobToBase64(e.data))
+        .then((b64) => {
+          if (!captureBridge.appendRecording(id, b64)) toast('录像写入失败', true);
+        })
+        .catch((err) => toast('录像写入失败：' + err.message, true));
+    };
+
     rec.onstop = () => {
       stream.getTracks().forEach((t) => t.stop());
       if (recTick) { clearInterval(recTick); recTick = 0; }
-      const blob = new Blob(recChunks, { type: mime.split(';')[0] });
-      rec = null;
-      recChunks = [];
       tb.rec.classList.remove('rec');
       recLabel('录制');
+      rec = null;
+      if (recSessionId) {
+        const id = recSessionId;
+        recSessionId = '';
+        appendChain.then(() => {
+          const ok = captureBridge.endRecording(id);
+          toast(ok ? '录像已存到 远程画面/' : '录像保存失败', !ok);
+        }).catch((err) => toast('录像保存失败：' + err.message, true));
+        return;
+      }
+      const blob = new Blob(recChunks, { type: mime.split(';')[0] });
+      recChunks = [];
       if (blob.size) {
-        saveBlob(blob, `cam_${stamp()}.webm`);
+        saveBlob(blob, `远程画面_${stamp()}.webm`);
         toast(`已保存录像 ${(blob.size / 1048576).toFixed(1)}MB`);
       } else {
         toast('没录到内容', true);

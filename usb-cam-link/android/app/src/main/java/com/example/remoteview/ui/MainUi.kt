@@ -1,4 +1,4 @@
-package com.example.wheelcam.ui
+package com.example.remoteview.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row

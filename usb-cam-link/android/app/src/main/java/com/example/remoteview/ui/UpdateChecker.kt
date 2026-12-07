@@ -1,4 +1,4 @@
-package com.example.wheelcam.ui
+package com.example.remoteview.ui
 
 import android.content.Context
 import android.content.Intent
@@ -33,7 +33,7 @@ object UpdateChecker {
                 connectTimeout = 6000
                 readTimeout = 6000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "WheelCam")
+                setRequestProperty("User-Agent", "RemoteView")
             }
             try {
                 if (conn.responseCode != 200) error("HTTP ${conn.responseCode}")
@@ -41,14 +41,22 @@ object UpdateChecker {
                 val json = JSONObject(body)
                 val tag = json.optString("tag_name").removePrefix("v")
                 val assets = json.optJSONArray("assets") ?: return@runCatching null
+                // 优先用「远程画面-」开头的新资产名；尚未重传时退回任意 apk，
+                // 免得改了应用名却让检查更新直接失效。
                 var apkUrl = ""
+                var fallbackUrl = ""
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    if (asset.optString("name").endsWith(".apk")) {
-                        apkUrl = asset.optString("browser_download_url")
+                    val name = asset.optString("name")
+                    if (!name.endsWith(".apk", ignoreCase = true)) continue
+                    val url = asset.optString("browser_download_url")
+                    if (name.startsWith("远程画面-")) {
+                        apkUrl = url
                         break
                     }
+                    if (fallbackUrl.isEmpty()) fallbackUrl = url
                 }
+                if (apkUrl.isEmpty()) apkUrl = fallbackUrl
                 if (apkUrl.isEmpty()) return@runCatching null
                 UpdateInfo(
                     versionName = tag,

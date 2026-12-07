@@ -1,6 +1,6 @@
 # 安卓 App 开发计划（家属端 v0.1）
 
-> 上游方案：`实时视频_安卓方案.md`（传输与播放方式选型）、`看护产品技术路线.md`（产品路线）。
+> 上游方案：`实时视频_安卓方案.md`（传输与播放方式选型）、`远程画面技术路线.md`（产品路线）。
 > 本文只回答一件事：**这个 App 怎么落地、分几步做、做到什么程度算完成**。
 
 ---
@@ -66,7 +66,7 @@ usb-cam-link/android/
     ├── build.gradle
     └── src/main/
         ├── AndroidManifest.xml  # INTERNET + usesCleartextTraffic + configChanges
-        ├── java/com/example/wheelcam/
+        ├── java/com/example/remoteview/
         │   ├── Prefs.kt         # 地址/令牌的读写与规范化
         │   ├── SetupActivity.kt # 首次配置 / 修改配置 / 测试连接
         │   └── PlayerActivity.kt# WebView、重连、错误分层、常亮全屏
@@ -177,7 +177,7 @@ mixedContentMode = MIXED_CONTENT_COMPATIBILITY_MODE
 |---|---|
 | 构建 | Gradle 9.5 + AGP 9.3.1 + JDK 17，`./gradlew assembleDebug` **成功** |
 | 产物 | `android/app/build/outputs/apk/debug/app-debug.apk`，约 **899 KB**，debug 签名 |
-| 校验 | `aapt2 dump badging`：包名 `com.example.wheelcam`、minSdk 24、targetSdk 36、仅 INTERNET 权限、图标与入口正常 |
+| 校验 | `aapt2 dump badging`：包名 `com.example.remoteview`、minSdk 24、targetSdk 36、仅 INTERNET 权限、图标与入口正常 |
 | 真机验证 | gauguinpro（Android 16 / WebView 155）+ 本机模拟服务：加载、断线遮罩、自动重连、401、404 全部通过，无崩溃。详见 `验收记录.md` 第七节 |
 | 未验证 | **真实视频帧**、锁屏续播、4G 流量与延迟累积（需树莓派 + 公网地址） |
 | 自动化限制 | 该机拒绝 `adb shell input`（INJECT_EVENTS），设置页的点按/输入只能手测；测试用 `run-as` 直写 prefs 注入配置 |
@@ -254,8 +254,8 @@ frps 上连接消失，公网下行归零。代价是恢复要重新加载页面
 ### QA 钩子（仅 debug 包）
 
 ```bash
-adb shell am start -n com.example.wheelcam/.SetupActivity -e screen about   # 关于页
-adb shell am start -n com.example.wheelcam/.SetupActivity --ez paused true  # 暂停态
+adb shell am start -n com.example.remoteview/.MainActivity -e screen about   # 关于页
+adb shell am start -n com.example.remoteview/.MainActivity --ez paused true  # 暂停态
 ```
 
 这台 MIUI 拒绝 `adb shell input`（INJECT_EVENTS），点按无法自动化；按钮的**点击回调**
@@ -423,3 +423,62 @@ App 自带顶栏/底栏，网页再画一遍标题就是两个「看护摄像头
 2. 事件告警：服务端推送 → App 通知栏点开即看（需要 FCM 或厂商推送，工作量另算）。
 3. 多设备/多家属：设备列表 + 收藏，配置从单条改为一组。
 4. 双向对讲：WebRTC 音频 track，权限模型要重新设计。
+
+## 18. 截图/录制落盘 + 全面改名（2026-12-07 16:20）
+
+### 18.1 原来为什么不能用
+
+网页的截图/录像最终都走 `<a download>` 下载 `blob:` URL。桌面浏览器正常，
+但 Android WebView 不会为 blob URL 触发系统下载，`MainActivity` 里既没有
+`DownloadListener` 也没有 JS Bridge，所以 App 里点按钮基本没反应。
+服务端只推帧，不保存任何图片/录像，文件全部在端上生成。
+
+### 18.2 实现
+
+- 新增 `CaptureBridge.kt`（`@JavascriptInterface`，注册名 `RemoteViewCapture`）：
+  - `saveSnapshot(name, base64)` → `Pictures/远程画面/`
+  - `beginRecording(name, mime)` → 返回会话 id，临时文件放 `cacheDir/capture/`
+  - `appendRecording(id, base64)` → 分片追加写
+  - `endRecording(id)` → 合并进 `Movies/远程画面/`，删临时文件
+  - 四个入口都校验来源必须是用户配置的服务地址（由 `AtomicReference` 提供，
+    在 `load()` 里设置；`pauseStream()` 和错误页清空），错误页/第三方页面调用一律拒绝。
+- `index.html`：
+  - `blobToBase64()` 用 8192 字节分块转 binary string 再 `btoa`，避免 `apply` 栈溢出；
+    老 WebView 没有 `Blob.arrayBuffer()` 时退回 `FileReader`。
+  - 截图：canvas → PNG → base64 → `saveSnapshot`。
+  - 录制：`ondataavailable` 每片走 `appendRecording`，用 Promise 链保证顺序；
+    `onstop` 再 `endRecording`，避免整段录像一次性过桥。
+  - 没有 bridge 时（桌面浏览器）保持原来的 `<a download>`，行为不变。
+- 存储：Android 10+ 用 MediaStore `RELATIVE_PATH` 写相册，无需权限；
+  Android 9 及以下写 `getExternalFilesDir()` 下的 `远程画面/`，免运行时权限但相册看不到。
+- 文件名统一 `远程画面_YYYYMMDD_HHMMSS.png / .webm`。
+
+### 18.3 改名对照
+
+| 原 | 新 |
+|---|---|
+| 包名 / namespace / applicationId | `com.example.remoteview` |
+| Kotlin 源码目录 | `java/com/example/remoteview/` |
+| App 名称、设置页标题 | 远程画面 |
+| 网页 `<title>` / `<h1>` | 远程画面 |
+| SharedPreferences 文件 | `remoteview.xml` |
+| Compose 主题 | `RemoteViewTheme` |
+| WebView User-Agent / JS Bridge | `RemoteView/0.3.2` / `RemoteViewCapture` |
+| Release 资产名（目标） | `远程画面-X.Y.Z.apk` |
+| `docs/看护产品技术路线.md` | `docs/远程画面技术路线.md` |
+
+- 描述硬件的「USB 摄像头」改写成「摄像头」；历史验收记录里的旧包名原文保留，
+  作为改名前的事实记录，不回改。
+- GitHub 仓库名仍为 `ros2-vision-stack`：这是技术栈名，改了会让所有既有链接、
+  `UpdateChecker` 的 API 地址失效，收益为零。
+- `UpdateChecker` 优先找 `远程画面-` 开头的 APK，找不到就退回任意 `.apk`，
+  这样在资产还没重传时检查更新也不会失效。
+- 版本号按要求**保持 v0.3.2 (5)**。
+
+### 18.4 已知限制
+
+1. 换包名后手机上是另一个 App，旧地址和令牌不迁移，需要重新填一次；旧包不会自动卸载。
+2. 录制中离开画面页会触发 `beforeunload` → `rec.stop()`，最后一片分片可能来不及写完。
+   录制期间不要切页或按暂停。
+3. WebView 对 `MediaRecorder` / `canvas.captureStream` 的支持没在真机验证（当时 `adb devices` 为空）；
+   不支持时网页会明确 toast，不会假装成功。

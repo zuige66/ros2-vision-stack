@@ -1,4 +1,4 @@
-package com.example.wheelcam.ui
+package com.example.remoteview.ui
 
 import android.content.Context
 import android.content.Intent
@@ -73,7 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.withFrameNanos
-import com.example.wheelcam.R
+import com.example.remoteview.R
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.floor
@@ -89,7 +89,7 @@ private const val BACKGROUND_SPEED = 0.12f
 private const val COLOR_INTERPOLATION_SECONDS = 18f
 
 /**
- * 「关于」页：结构与 d/workplace/todo 的 AboutScreen 逐项对齐，只把文案换成看护端的事实。
+ * 「关于」页：结构与 d/workplace/todo 的 AboutScreen 逐项对齐，只把文案换成远程画面的事实。
  *
  * 关键视觉是「下拉下沉覆盖」：hero 固定在顶部，列表内容从下面滚上来把它盖住；
  * 同时 hero 的 logo/标题按滚动距离淡出并轻微缩小，背景渐变也跟着淡化。

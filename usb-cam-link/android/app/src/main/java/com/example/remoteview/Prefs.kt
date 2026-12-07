@@ -1,4 +1,4 @@
-package com.example.wheelcam
+package com.example.remoteview
 
 import android.content.Context
 import android.net.Uri
@@ -10,7 +10,7 @@ import android.net.Uri
  */
 object Prefs {
 
-    private const val NAME = "wheelcam"
+    private const val NAME = "remoteview"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_TOKEN = "token"
     private const val KEY_KEEP_ON = "keep_screen_on"

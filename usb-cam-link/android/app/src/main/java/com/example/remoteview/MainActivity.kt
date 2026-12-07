@@ -1,4 +1,4 @@
-package com.example.wheelcam
+package com.example.remoteview
 
 import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
@@ -25,16 +25,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import com.example.wheelcam.ui.AboutScreen
-import com.example.wheelcam.ui.AppBottomNav
-import com.example.wheelcam.ui.AppTopBar
-import com.example.wheelcam.ui.InfoDialog
-import com.example.wheelcam.ui.LinkStatus
-import com.example.wheelcam.ui.PlayerOverlay
-import com.example.wheelcam.ui.PlayerUiState
-import com.example.wheelcam.ui.ProbeResult
-import com.example.wheelcam.ui.SetupScreen
-import com.example.wheelcam.ui.theme.WheelCamTheme
+import com.example.remoteview.ui.AboutScreen
+import com.example.remoteview.ui.AppBottomNav
+import com.example.remoteview.ui.AppTopBar
+import com.example.remoteview.ui.InfoDialog
+import com.example.remoteview.ui.LinkStatus
+import com.example.remoteview.ui.PlayerOverlay
+import com.example.remoteview.ui.PlayerUiState
+import com.example.remoteview.ui.ProbeResult
+import com.example.remoteview.ui.SetupScreen
+import com.example.remoteview.ui.theme.RemoteViewTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.ConnectException
@@ -42,6 +42,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 唯一的 Activity：三页（画面 / 连接 / 关于）用底部导航切换。
@@ -65,6 +66,10 @@ class MainActivity : ComponentActivity() {
     private var retryCount = 0
     private var lastLoadFailed = false
     private var startedAt = 0L
+
+    // 截图/录像桥接只在当前加载的是用户配置的服务地址时放行；
+    // 由 load()/pauseStream() 更新，避免 JS 线程直接读 WebView.url。
+    private val trustedOrigin = AtomicReference("")
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -109,7 +114,7 @@ class MainActivity : ComponentActivity() {
         val topBar = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                WheelCamTheme(darkTheme = true) {
+                RemoteViewTheme(darkTheme = true) {
                     AppTopBar(
                         title = if (tab == 1) "设置" else "画面",
                         state = uiState,
@@ -134,7 +139,7 @@ class MainActivity : ComponentActivity() {
         val pageLayer = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                WheelCamTheme(darkTheme = true) {
+                RemoteViewTheme(darkTheme = true) {
                     when (tab) {
                         0 -> PlayerOverlay(
                             state = uiState,
@@ -185,7 +190,7 @@ class MainActivity : ComponentActivity() {
         val bottomBar = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                WheelCamTheme(darkTheme = true) {
+                RemoteViewTheme(darkTheme = true) {
                     AppBottomNav(selected = tab, onSelect = { selectTab(it) })
                 }
             }
@@ -250,8 +255,15 @@ class MainActivity : ComponentActivity() {
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
-            userAgentString = "$userAgentString WheelCam/0.2"
+            userAgentString = "$userAgentString RemoteView/0.3.2"
         }
+
+        // blob: 下载在 WebView 里不触发系统下载，截图/录像要靠这个桥接落盘。
+        // 桌面浏览器没有该对象，网页会继续走原来的 <a download>。
+        view.addJavascriptInterface(
+            CaptureBridge(this) { trustedOrigin.get() },
+            "RemoteViewCapture",
+        )
 
         view.webChromeClient = WebChromeClient()
         view.webViewClient = object : WebViewClient() {
@@ -282,6 +294,7 @@ class MainActivity : ComponentActivity() {
                 if (paused) return
                 if (uiState.status is LinkStatus.Blocked) return
                 lastLoadFailed = true
+                trustedOrigin.set("")
                 view.loadUrl("about:blank") // 顶掉 Chromium 错误页（左上角小安卓图标）
                 retryCount += 1
                 val delayMs = when (retryCount) {
@@ -328,6 +341,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+                trustedOrigin.set("")
                 view.loadUrl("about:blank")
             }
 
@@ -373,11 +387,13 @@ class MainActivity : ComponentActivity() {
         paused = false
         handler.removeCallbacks(ticker)
         uiState = PlayerUiState(LinkStatus.Connecting)
+        trustedOrigin.set(Prefs.baseUrl(this))
         webView?.loadUrl(url)
     }
 
     private fun pauseStream() {
         paused = true
+        trustedOrigin.set("")   // 离开服务地址，桥接立刻失效
         retryCount = 0
         handler.removeCallbacks(autoRetry)
         handler.removeCallbacks(ticker)
