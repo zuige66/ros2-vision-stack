@@ -1,13 +1,24 @@
-# 远程画面 App
+<div align="center">
+
+# 远程画面 · Android
 
 家属端安卓壳应用：把网页播放器装进 WebView，补上导航、设置、断线重连和关于页。
-包名 `com.example.remoteview`，单 Activity + 底部导航，UI 用 Jetpack Compose + Material 3 Expressive。
 
-![画面页](../docs/images/app-main.png)
+![Android](https://img.shields.io/badge/platform-Android-3DDC84)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.x-A97BFF)
+![Compose](https://img.shields.io/badge/Compose-M3_Expressive-4285F4)
 
-## 界面
+[功能](#功能) · [截图与录像](#截图与录像) · [令牌](#令牌) · [构建安装](#构建安装) · [调试](#调试) · [已知限制](#已知限制)
 
-![关于页](../docs/images/app-about.png)
+</div>
+
+![画面页](../docs/images/app-main.jpg)
+
+*画面页：顶栏标题与连接状态，右上角感叹号收起全部说明；视频区纯黑，工具条只有五个图标，暂停在右下角。*
+
+## 功能
+
+单 Activity + 底部导航，UI 用 Jetpack Compose + Material 3 Expressive。
 
 | 页面 | 内容 |
 |---|---|
@@ -16,6 +27,10 @@
 | **关于** | 无顶栏，mesh 渐变 hero + 下拉覆盖；开发者 / 应用卡片、检查更新 |
 
 右上角感叹号弹窗放地址、令牌、带宽、暂停、中继等说明；页面上不放成堆的小字。
+
+![关于页](../docs/images/app-about.jpg)
+
+*关于页：无顶栏，hero 直接顶到状态栏，内容下拉覆盖。*
 
 ## 截图与录像
 
@@ -26,8 +41,9 @@
 
 Android 10+ 用 MediaStore 写相册；Android 9 及以下写应用外部私有目录（相册里看不到，
 但文件管理器的 `Android/data/<包名>/files/` 下能找到），不需要存储权限。
+
 原理是网页把 canvas 的 blob 转 base64 分片，经 `RemoteViewCapture` JS Bridge 交给原生落盘；
-桌面浏览器没有这个桥接，仍走原来的 `<a download>`。
+桌面浏览器没有这个桥接，仍走原来的 `<a download>`。桥接只在页面来源等于已配置的服务地址时放行。
 
 > 录制期间不要切页或按暂停：页面卸载会让最后一片分片来不及写完。
 
@@ -39,7 +55,7 @@ App 保存后自动拼 `?token=`，手机上不用记。电脑浏览器直接开
 
 局域网自用可以把 `token: ""` 改回去并重启 cam-viewer，但公网 18000 会变成谁都能看。
 
-## 构建与安装
+## 构建安装
 
 需要完整 JDK 17（VS Code 扩展自带的残缺 JRE 会缺 `jlink`）：
 
@@ -48,7 +64,7 @@ cd android
 export JAVA_HOME=/path/to/jdk-17
 ./gradlew assembleDebug      # 调试包，约 13 MB
 ./gradlew assembleRelease    # 发布包，约 8.6 MB
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
 首次打开填 `frp 映射后的公网地址`（如 `http://8.219.255.21:18000`）和令牌，先测连接再保存。
@@ -57,7 +73,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 > 旧地址和令牌不迁移，需要重新填一次；旧包不会自动卸载。版本号保持 v0.3.2，
 > 已装旧包的用户不会收到更新提示。
 
-## 调试参数（仅 debug 包）
+## 调试
+
+仅 debug 包生效，release 忽略：
 
 ```bash
 adb shell am start -n com.example.remoteview/.MainActivity -e screen about
@@ -65,7 +83,9 @@ adb shell am start -n com.example.remoteview/.MainActivity -e screen setup
 adb shell am start -n com.example.remoteview/.MainActivity --ez paused true
 ```
 
-release 包忽略这些参数。这台 MIUI 拒绝 `adb shell input`，进指定页面只能用上述启动参数。
+这台 MIUI 拒绝 `adb shell input`，进指定页面只能用上述启动参数。
+排查 UI 一律用文本手段（`uiautomator dump` / `logcat` / CDP `Runtime.evaluate`），
+不要用截图，见 [`../AGENTS.md`](../AGENTS.md)。
 
 ## 已知限制
 
