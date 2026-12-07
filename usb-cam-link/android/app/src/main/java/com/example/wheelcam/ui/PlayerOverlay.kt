@@ -69,13 +69,11 @@ fun PlayerOverlay(
         // 控件贴着右侧黑边竖排：不压页面顶部的统计条，也不压底部工具栏与状态栏。
         // 只在正常播放时出现；暂停/出错时整屏交给遮罩和错误卡，避免压在它们上面。
         if (!state.paused && state.status is LinkStatus.Playing) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(16.dp),
             ) {
                 ExtendedFloatingActionButton(
                     onClick = onTogglePause,

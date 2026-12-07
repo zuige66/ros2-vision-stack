@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private var url = ""
     private var webView: WebView? = null
     private var content: FrameLayout? = null
+    private var topBarView: View? = null
     private var paused = false
     private var wasPlayingBeforeTabSwitch = false
     private var retryCount = 0
@@ -114,6 +115,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         rootView.addView(topBar, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        topBarView = topBar
+        // 关于页与 todo 一致：无上导航栏（hero 直接顶到状态栏）
+        topBar.visibility = if (tab == 2) View.GONE else View.VISIBLE
 
         val contentFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         content = contentFrame
@@ -200,6 +204,7 @@ class MainActivity : ComponentActivity() {
             pauseStream()
         }
         tab = next
+        topBarView?.visibility = if (next == 2) View.GONE else View.VISIBLE
         webView?.visibility = if (next == 0) View.VISIBLE else View.GONE
         if (next == 0 && wasPlayingBeforeTabSwitch && url.isNotEmpty()) {
             // 回到画面：自动续播，避免家属再点一次

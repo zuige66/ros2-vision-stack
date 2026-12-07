@@ -10,8 +10,18 @@ android {
         applicationId = 'com.example.wheelcam'
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = '0.3.0'
+        versionCode = 4
+        versionName = '0.3.1'
+    }
+
+    signingConfigs {
+        // 侧载用调试签名即可：换签名会让已装用户必须卸载重装。
+        release {
+            storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
     }
 
     buildTypes {
@@ -20,6 +30,7 @@ android {
             minifyEnabled = false
         }
         release {
+            signingConfig signingConfigs.release
             minifyEnabled = false
         }
     }
