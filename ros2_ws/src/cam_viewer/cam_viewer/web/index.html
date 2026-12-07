@@ -714,93 +714,73 @@
     }, 'image/png');
   }
 
-  // ---- 录制：画布 captureStream + MediaRecorder，存 webm ----------------
-  let rec = null;
-  let recChunks = [];
+  // ---- 录制：定时抓 JPEG 帧交原生 MediaCodec 编码 --------------------
+  // 说明：这台设备的 WebView 里 MediaRecorder 状态是 recording、captureStream 也有
+  // track，但 ondataavailable 永远不触发、产不出分片，所以不用它。
+  // 改为每 150ms 从 canvas 抓一帧 JPEG，经桥接送去原生端编码成 MP4。
+  let videoId = '';
+  let frameTimer = 0;
   let recStartAt = 0;
   let recTick = 0;
+  let sending = false;   // 上一帧还在过桥时跳过，避免堆积
 
   function recLabel(text) {
     tb.rec.setAttribute('title', text); tb.rec.setAttribute('aria-label', text);
   }
 
-  let recSessionId = '';
-  let appendChain = Promise.resolve();
+  function grabFrame() {
+    if (!videoId || sending) return;
+    sending = true;
+    try {
+      // 抓的是 canvas 本身（含检测框），缩到 640 宽省带宽，编码端会再对齐
+      const w = Math.min(640, canvas.width);
+      const h = Math.round(canvas.height * w / canvas.width);
+      const tmp = document.createElement('canvas');
+      tmp.width = w; tmp.height = h;
+      tmp.getContext('2d').drawImage(canvas, 0, 0, w, h);
+      const data = tmp.toDataURL('image/jpeg', 0.72);
+      const b64 = data.slice(data.indexOf(',') + 1);
+      const id = videoId;
+      if (!captureBridge.appendFrame(id, b64)) {
+        toast('录像帧写入失败', true);
+      }
+    } catch (err) {
+      toast('抓帧失败：' + err.message, true);
+    } finally {
+      sending = false;
+    }
+  }
 
   function toggleRecord() {
-    if (rec && rec.state !== 'inactive') { rec.stop(); return; }
-
-    if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
-    if (typeof canvas.captureStream !== 'function' || !window.MediaRecorder) {
-      toast('这个浏览器不支持画布录制，换 Chrome/Edge', true);
-      return;
-    }
-    // vp9 比 vp8 省一半体积，Safari 只认裸 webm，按优先级挑第一个能用的
-    const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-      .find((m) => MediaRecorder.isTypeSupported(m));
-    if (!mime) { toast('浏览器不支持 webm 编码', true); return; }
-
-    const stream = canvas.captureStream(30);
-    recChunks = [];
-    recSessionId = '';
-    appendChain = Promise.resolve();
-    try {
-      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
-    } catch (err) {
-      stream.getTracks().forEach((t) => t.stop());
-      toast('录制启动失败：' + err.message, true);
-      return;
-    }
-
-    if (captureBridge) {
-      recSessionId = captureBridge.beginRecording(`远程画面_${stamp()}.webm`, mime);
-      if (!recSessionId) {
-        stream.getTracks().forEach((t) => t.stop());
-        rec = null;
-        toast('录制被拒绝：请在 App 的画面页操作', true);
-        return;
-      }
-    }
-
-    rec.ondataavailable = (e) => {
-      if (!e.data || !e.data.size) return;
-      if (!recSessionId) { recChunks.push(e.data); return; }
-      // arrayBuffer() 是异步的：串成 Promise 链，保证分片按录制顺序写入
-      const id = recSessionId;
-      appendChain = appendChain
-        .then(() => blobToBase64(e.data))
-        .then((b64) => {
-          if (!captureBridge.appendRecording(id, b64)) toast('录像写入失败', true);
-        })
-        .catch((err) => toast('录像写入失败：' + err.message, true));
-    };
-
-    rec.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
+    if (videoId) {
+      // 停止：先关定时器，最后一帧发完再收尾
+      clearInterval(frameTimer); frameTimer = 0;
       if (recTick) { clearInterval(recTick); recTick = 0; }
+      const id = videoId;
+      videoId = '';
       tb.rec.classList.remove('rec');
       recLabel('录制');
-      rec = null;
-      if (recSessionId) {
-        const id = recSessionId;
-        recSessionId = '';
-        appendChain.then(() => {
-          const ok = captureBridge.endRecording(id);
-          toast(ok ? '录像已存到 远程画面/' : '录像保存失败', !ok);
-        }).catch((err) => toast('录像保存失败：' + err.message, true));
-        return;
-      }
-      const blob = new Blob(recChunks, { type: mime.split(';')[0] });
-      recChunks = [];
-      if (blob.size) {
-        saveBlob(blob, `远程画面_${stamp()}.webm`);
-        toast(`已保存录像 ${(blob.size / 1048576).toFixed(1)}MB`);
-      } else {
-        toast('没录到内容', true);
-      }
-    };
+      const ok = captureBridge.endVideo(id);
+      toast(ok ? '录像已存到 远程画面/（MP4）' : '录像保存失败', !ok);
+      return;
+    }
 
-    rec.start(1000);            // 每秒切一片，中途崩溃最多丢 1 秒
+    if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
+    if (!captureBridge) {
+      toast('当前浏览器不支持录像，请用 App 打开', true);
+      return;
+    }
+
+    const w = Math.min(640, canvas.width);
+    const h = Math.round(canvas.height * w / canvas.width);
+    videoId = captureBridge.beginVideo(`远程画面_${stamp()}.mp4`, w, h);
+    if (!videoId) {
+      toast('录制启动失败：桥接未放行', true);
+      return;
+    }
+
+    grabFrame();
+    frameTimer = setInterval(grabFrame, 150);   // 约 6.7 fps，码率可控
     recStartAt = performance.now();
     tb.rec.classList.add('rec');
     recLabel('00:00');
@@ -811,10 +791,6 @@
     toast('开始录制，再点一次停止');
   }
 
-  tb.full.addEventListener('click', toggleFullscreen);
-  tb.boxes.addEventListener('click', toggleBoxes);
-  tb.info.addEventListener('click', toggleDetails);
-  tb.shot.addEventListener('click', screenshot);
   tb.rec.addEventListener('click', toggleRecord);
   tb.boxes.classList.toggle('on', showBoxes);   // 默认是开着框的，按钮初始状态要跟上
 
@@ -827,9 +803,9 @@
     if (k === 'i') toggleDetails();
   });
 
-  // 关闭页面前把录制收尾，否则最后一段停在内存里，文件永远下不下来
+  // 关闭页面前收尾：把已经抓到的帧编码成文件，别留在内存里
   window.addEventListener('beforeunload', () => {
-    if (rec && rec.state !== 'inactive') rec.stop();
+    if (videoId) { clearInterval(frameTimer); captureBridge.endVideo(videoId); videoId = ''; }
   });
 
   document.addEventListener('visibilitychange', () => {

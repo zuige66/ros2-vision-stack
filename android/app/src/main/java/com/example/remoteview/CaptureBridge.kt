@@ -26,9 +26,9 @@ class CaptureBridge(
     private val context: Context,
     private val trustedOrigin: () -> String,
 ) {
-    private class Session(val name: String, val mime: String, val file: File)
+    private class VideoSession(val name: String, val file: File, val encoder: VideoEncoder)
 
-    private val sessions = HashMap<String, Session>()
+    private val videos = HashMap<String, VideoSession>()
 
     /** 截图：base64 PNG → Pictures/远程画面/ */
     @JavascriptInterface
@@ -41,51 +41,57 @@ class CaptureBridge(
         return ok
     }
 
-    /** 开一段录像：临时文件放 cacheDir，返回会话 id 给网页追加分片。 */
+    /**
+     * 开一段录像。网页定时抓 JPEG 帧送进来，这里用 MediaCodec 编成 MP4。
+     *
+     * 不用 WebView 的 MediaRecorder：实测本机 WebView 的 MediaRecorder 状态是
+     * recording、captureStream 也有 track，但 ondataavailable 永远不触发，
+     * 产不出任何分片。改由网页抓帧、原生编码。
+     */
     @JavascriptInterface
-    fun beginRecording(name: String, mime: String): String {
+    fun beginVideo(name: String, width: Int, height: Int): String {
         if (!isTrusted()) {
             denied()
             return ""
         }
-        return synchronized(sessions) {
+        if (width < 16 || height < 16 || width > 4096 || height > 4096) {
+            Log.w(TAG, "录像尺寸不合理：${width}x${height}")
+            return ""
+        }
+        return synchronized(videos) {
             val id = UUID.randomUUID().toString()
             val dir = File(context.cacheDir, "capture").apply { mkdirs() }
-            val file = File(dir, "$id.part")
-            sessions[id] = Session(
-                safeName(name, "webm"),
-                mime.ifBlank { "video/webm" },
-                file,
-            )
-            Log.i(TAG, "录制开始：$id")
+            val file = File(dir, "$id.mp4")
+            val encoder = VideoEncoder(file, width, height)
+            try {
+                encoder.start()
+            } catch (e: Exception) {
+                Log.w(TAG, "启动编码器失败：${e.message}")
+                return@synchronized ""
+            }
+            videos[id] = VideoSession(safeName(name, "mp4"), file, encoder)
+            Log.i(TAG, "录像开始：$id ${width}x${height}")
             id
         }
     }
 
-    /** 追加一段 webm（MediaRecorder 每秒切一片，避免整段录像一次性过桥）。 */
+    /** 追加一帧 JPEG（网页 canvas.toDataURL 的产物）。 */
     @JavascriptInterface
-    fun appendRecording(id: String, base64: String): Boolean {
+    fun appendFrame(id: String, base64: String): Boolean {
         if (!isTrusted()) return denied()
-        val session = synchronized(sessions) { sessions[id] }
-            ?: return fail("录制会话不存在：$id")
-        val bytes = decode(base64) ?: return fail("录像分片数据无效")
-        return try {
-            FileOutputStream(session.file, true).use { out ->
-                out.write(bytes)
-                out.flush()
-            }
-            true
-        } catch (e: Exception) {
-            fail("录像分片写入失败：${e.message}")
-        }
+        val session = synchronized(videos) { videos[id] }
+            ?: return fail("录像会话不存在：$id")
+        val bytes = decode(base64) ?: return fail("帧数据无效")
+        return session.encoder.encodeJpeg(bytes)
     }
 
-    /** 收尾：临时文件并入 Movies/远程画面/，删掉临时文件。 */
+    /** 收尾：停止编码器，把 mp4 并入 Movies/远程画面/。 */
     @JavascriptInterface
-    fun endRecording(id: String): Boolean {
+    fun endVideo(id: String): Boolean {
         if (!isTrusted()) return denied()
-        val session = synchronized(sessions) { sessions.remove(id) }
-            ?: return fail("录制会话不存在：$id")
+        val session = synchronized(videos) { videos.remove(id) }
+            ?: return fail("录像会话不存在：$id")
+        session.encoder.stop()
         val bytes = try {
             session.file.readBytes()
         } catch (e: Exception) {
@@ -93,7 +99,7 @@ class CaptureBridge(
         }
         session.file.delete()
         if (bytes.isEmpty()) return fail("录像为空")
-        val ok = publish(session.name, session.mime, bytes, Environment.DIRECTORY_MOVIES)
+        val ok = publish(session.name, "video/mp4", bytes, Environment.DIRECTORY_MOVIES)
         report(ok, "录像 ${if (ok) "已保存" else "保存失败"}：远程画面/${session.name}")
         return ok
     }

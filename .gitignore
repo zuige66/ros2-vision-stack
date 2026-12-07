@@ -21,6 +21,9 @@ __pycache__/
 # 09_dump_frame.py 抓下来的调试帧
 _frames/
 
+# Node 临时依赖（CDP 调试脚本用 npm install --no-save 装的）
+node_modules/
+
 # Android：本地 SDK 路径与构建缓存不入库
 android/.gradle/
 android/local.properties

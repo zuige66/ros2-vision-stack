@@ -37,15 +37,21 @@
 画面工具条里的相机和录制按钮，**只存手机，不上传服务器**：
 
 - 截图：`Pictures/远程画面/远程画面_时间戳.png`
-- 录像：`Movies/远程画面/远程画面_时间戳.webm`
+- 录像：`Movies/远程画面/远程画面_时间戳.mp4`（640×360、15 fps）
 
 Android 10+ 用 MediaStore 写相册；Android 9 及以下写应用外部私有目录（相册里看不到，
-但文件管理器的 `Android/data/<包名>/files/` 下能找到），不需要存储权限。
+但文件管理器的 `Android/data/<包名>/files/` 下能找到），不需要存储权限。真机已确认：
+整个过程**不会弹存储权限**，文件直接落到上述目录。
 
-原理是网页把 canvas 的 blob 转 base64 分片，经 `RemoteViewCapture` JS Bridge 交给原生落盘；
-桌面浏览器没有这个桥接，仍走原来的 `<a download>`。桥接只在页面来源等于已配置的服务地址时放行。
+原理是网页经 `RemoteViewCapture` JS Bridge 把数据交给原生落盘：
+- 截图：canvas → PNG → base64 → `saveSnapshot`。
+- 录像：每 150 ms 从 canvas 抓一帧 JPEG → `appendFrame` → 原生 `MediaCodec` 编 H.264、
+  `MediaMuxer` 封 MP4。WebView 自带的 `MediaRecorder` 在本机产不出分片，故不采用。
 
-> 录制期间不要切页或按暂停：页面卸载会让最后一片分片来不及写完。
+桌面浏览器没有这个桥接，截图仍走原来的 `<a download>`，录像会明确提示改用 App。
+桥接只在页面来源等于已配置的服务地址时放行。
+
+> 录制期间不要切页或按暂停：页面卸载会提前收尾，可能少录最后几帧。
 
 ## 令牌
 
@@ -89,8 +95,8 @@ adb shell am start -n com.example.remoteview/.MainActivity --ez paused true
 
 ## 已知限制
 
-- WebView 是否支持 `MediaRecorder` / `canvas.captureStream` 未在真机完整验证；
-  不支持时网页会明确提示，不会假装成功。
+- 真机 WebView 的 `MediaRecorder` 能进入 `recording`、`canvas.captureStream()` 也有 track，
+  但 `ondataavailable` 始终不触发，产不出分片。录像已改为抓帧 + 原生编码，不依赖它。
 - 暂停会跳 `about:blank` 断开视频流（服务端连接归零、不耗流量），继续观看需重新加载约 1 秒。
 - 同版本号替换 APK，老用户不会收到更新提醒。
 

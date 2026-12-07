@@ -426,6 +426,9 @@ App 自带顶栏/底栏，网页再画一遍标题就是两个「看护摄像头
 
 ## 18. 截图/录制落盘 + 全面改名（2026-12-07 16:20）
 
+> 本节记录 16:20 当时的实现，其中录制走 `MediaRecorder` 分片。**该方案已在真机被证伪并被
+> 抓帧 + 原生编码取代**，当前实现见 §20。以下保留为决策过程记录，不回改。
+
 ### 18.1 原来为什么不能用
 
 网页的截图/录像最终都走 `<a download>` 下载 `blob:` URL。桌面浏览器正常，
@@ -494,3 +497,25 @@ App 自带顶栏/底栏，网页再画一遍标题就是两个「看护摄像头
 编译在新路径重新验证通过（26s）。脚本同步源 `/mnt/d/Workplace/robot/usb-cam-link`
 改为 `/mnt/d/Workplace/robot`，并新增 `.workbuddy/`、参考仓库、`*.lnk`、APK 的排除项，
 避免把本地工作区数据同步到设备。设备端软链需重建后才能跑通，见验收记录 §7.12。
+
+## 20. 录制改为抓帧 + 原生编码（2026-12-07 18:30）
+
+§18 记录的 `MediaRecorder` 分片方案在真机被证伪：4 秒录制期间 `ondataavailable` 一次都不触发，
+`canvas.captureStream()` 虽有 track、`state` 也确实是 `recording`，但产不出任何分片，
+`endRecording` 写文件报 ENOENT。这是 WebView 的实现缺陷，不是代码顺序问题（已用 Promise 链排除）。
+
+**新方案**：
+- 网页 `toggleRecord()` 起 `beginVideo(name, w, h)`，宽度封顶 640、按画布比例算高，
+  每 150 ms `grabFrame()` 把 canvas 画到临时 canvas、`toDataURL('image/jpeg', 0.72)` → `appendFrame`。
+- 原生新增 `VideoEncoder.kt`：`COLOR_FormatYUV420Flexible` 的 `MediaCodec` H.264 编码器 +
+  `MediaMuxer` 封装 MP4；JPEG 解 Bitmap 后转 NV12 送入；帧率 15、宽高按 2 对齐。
+- `CaptureBridge` 对应把 `beginRecording` / `appendRecording` / `endRecording` 换成
+  `beginVideo` / `appendFrame` / `endVideo`，会话类型持有编码器实例；`endVideo` 先 `stop()`
+  再把缓存 mp4 写进 `Movies/远程画面/`。来源白名单校验不变。
+- `beforeunload` 改为 `clearInterval(frameTimer)` + `endVideo(videoId)` 收尾。
+
+**真机结果**：4 秒录制得到 640×360、61 帧、420 KB 的 MP4（`ftyp mp42`，duration=4000 ms）。
+截图无需权限弹窗也确认了（MediaStore 写自有文件免权限）。
+
+**部署注意**：公网服务返回的是设备上的旧页面，必须把桥接合并到设备 `index.html` 并保留它独有的
+调参面板；备份后再上传，见验收记录 §7.15。
