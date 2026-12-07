@@ -57,7 +57,7 @@
 ## 4. 工程结构
 
 ```
-usb-cam-link/android/
+android/
 ├── settings.gradle              # 单模块 app
 ├── build.gradle                 # AGP / Kotlin 插件版本
 ├── gradle.properties            # JVM 参数、AndroidX 开关
@@ -482,3 +482,15 @@ App 自带顶栏/底栏，网页再画一遍标题就是两个「看护摄像头
    录制期间不要切页或按暂停。
 3. WebView 对 `MediaRecorder` / `canvas.captureStream` 的支持没在真机验证（当时 `adb devices` 为空）；
    不支持时网页会明确 toast，不会假装成功。
+
+## 19. 仓库结构拍平（2026-12-07 16:40）
+
+用户确认「整个 git 仓库才是完整的 ROS2 项目」，取消 `usb-cam-link/` 这层历史嵌套：
+`android/`、`ros2_ws/`、`scripts/`、`docs/` 全部提升到根目录，和前者平级；
+根 `README.md` 合并完整文档，`.gitignore` / `.gitattributes` 也提到根。
+`usb_cam_link`（ROS 包名，下划线）不变；设备上 `WORK` / `PROJECT` 默认从
+`$HOME/usb-cam-link` 改为 `$HOME/ros2-vision-stack`。
+
+编译在新路径重新验证通过（26s）。脚本同步源 `/mnt/d/Workplace/robot/usb-cam-link`
+改为 `/mnt/d/Workplace/robot`，并新增 `.workbuddy/`、参考仓库、`*.lnk`、APK 的排除项，
+避免把本地工作区数据同步到设备。设备端软链需重建后才能跑通，见验收记录 §7.12。

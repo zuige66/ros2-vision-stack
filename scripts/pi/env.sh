@@ -10,7 +10,7 @@
 #   . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env.sh"
 #   source_ros        # 载入 ROS + 本工作空间，内部已处理 set -u 的坑
 
-: "${PROJECT:=$HOME/usb-cam-link}"
+: "${PROJECT:=$HOME/ros2-vision-stack}"
 export PROJECT
 
 # sort -V 让多个发行版并存时挑版本号最大的那个；只有一个时结果不变。

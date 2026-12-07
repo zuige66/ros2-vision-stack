@@ -19,8 +19,8 @@ if [ "$MODE" = "--ros" ]; then
     set +u
     # shellcheck disable=SC1091
     source /opt/ros/humble/setup.bash
-    [ -f "$HOME/usb-cam-link/ros2_ws/install/setup.bash" ] && \
-        source "$HOME/usb-cam-link/ros2_ws/install/setup.bash"
+    [ -f "$HOME/ros2-vision-stack/ros2_ws/install/setup.bash" ] && \
+        source "$HOME/ros2-vision-stack/ros2_ws/install/setup.bash"
     set -u
 
     echo

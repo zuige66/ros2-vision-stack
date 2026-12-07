@@ -106,7 +106,7 @@ mirror_write_sys_sources() {
     sudo cp /etc/apt/sources.list "$backup" 2>/dev/null || true
     echo "    原 sources.list 备份：$backup"
     sudo tee /etc/apt/sources.list > /dev/null <<EOF
-# 由 usb-cam-link/scripts/wsl 下的脚本生成（实测能下载 .deb 的源）
+# 由 scripts/wsl 下的脚本生成（实测能下载 .deb 的源）
 # 原文件备份：$backup
 deb ${base}/ ${CODENAME} main restricted universe multiverse
 deb ${base}/ ${CODENAME}-updates main restricted universe multiverse
@@ -124,7 +124,7 @@ mirror_write_direct() {
     local extra_host="${1:-}" hosts f
     f=/etc/apt/apt.conf.d/99-mirror-direct
     {
-        echo '// 由 usb-cam-link/scripts/wsl 生成'
+        echo '// 由 scripts/wsl 生成'
         echo '// 目的：apt 对这些镜像走直连，绕开 WSL 从 Windows 继承的系统代理'
         echo 'Acquire::http::Pipeline-Depth "0";'
     } | sudo tee "$f" > /dev/null

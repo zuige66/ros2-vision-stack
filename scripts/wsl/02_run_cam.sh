@@ -6,7 +6,7 @@
 #   bash scripts/wsl/02_run_cam.sh -p fourcc:=YUYV -p width:=640 -p height:=480
 set -euo pipefail
 
-WORK="${WORK:-$HOME/usb-cam-link}"
+WORK="${WORK:-$HOME/ros2-vision-stack}"
 PARAMS="$WORK/ros2_ws/install/usb_cam_link/share/usb_cam_link/config/cam.yaml"
 
 # 先判编译产物，再 source。顺序反过来会先撞 ROS 的报错，看不到这句人话。

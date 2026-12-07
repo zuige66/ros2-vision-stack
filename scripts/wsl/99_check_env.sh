@@ -4,7 +4,7 @@
 #   bash scripts/wsl/99_check_env.sh
 set -uo pipefail
 
-WORK="${WORK:-$HOME/usb-cam-link}"
+WORK="${WORK:-$HOME/ros2-vision-stack}"
 FAIL=0
 
 ok()   { echo "  [OK]   $1"; }

@@ -36,7 +36,7 @@ echo
 echo "== 给国内镜像开直连 =="
 # 逐主机 DIRECT 优先于全局 Proxy 设置，所以不用动别的文件
 sudo tee /etc/apt/apt.conf.d/99-mirror-direct > /dev/null <<'EOF'
-// 由 usb-cam-link/scripts/wsl/06_fix_apt_proxy.sh 生成
+// 由 scripts/wsl/06_fix_apt_proxy.sh 生成
 // 国内镜像直连，绕开会给 .deb 返回 403 的本地代理
 Acquire::http::Proxy::mirrors.tuna.tsinghua.edu.cn "DIRECT";
 Acquire::https::Proxy::mirrors.tuna.tsinghua.edu.cn "DIRECT";

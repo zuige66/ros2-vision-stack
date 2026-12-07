@@ -10,7 +10,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT="${PROJECT:-$HOME/usb-cam-link}"
+PROJECT="${PROJECT:-$HOME/ros2-vision-stack}"
 PROBE="$PROJECT/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe"
 UNITS=(usb-cam cam-viewer)
 

@@ -9,8 +9,8 @@
 #   bash scripts/wsl/01_sync_build.sh --no-sync  # 只编译
 set -euo pipefail
 
-PROJECT_SRC="${PROJECT_SRC:-/mnt/d/Workplace/robot/usb-cam-link}"
-WORK="${WORK:-$HOME/usb-cam-link}"
+PROJECT_SRC="${PROJECT_SRC:-/mnt/d/Workplace/robot}"
+WORK="${WORK:-$HOME/ros2-vision-stack}"
 SYNC=1
 
 for a in "$@"; do
@@ -28,11 +28,15 @@ if [ "$SYNC" = "1" ]; then
     fi
     mkdir -p "$WORK"
     echo "==> 同步源码 $PROJECT_SRC -> $WORK"
-    # 排除构建产物，其余全同步；--delete 保证 Windows 侧删掉的文件这边也跟着删
+    # 排除构建产物、本地工作区数据与参考仓库；--delete 保证 Windows 侧删掉的文件这边也跟着删。
+    # 注意不要用 --delete-excluded：设备上的 .git 是它自己的 clone，不能同步删除。
     rsync -a --delete \
         --exclude 'build/' --exclude 'install/' --exclude 'log/' \
+        --exclude '.gradle/' --exclude '.kotlin/' \
         --exclude '__pycache__/' --exclude '*.pyc' \
-        --exclude '.git/' \
+        --exclude '.git/' --exclude '.workbuddy/' \
+        --exclude '_ref_ros2_yolo/' --exclude 'usb-cam-link/' \
+        --exclude '*.lnk' --exclude '*.apk' --exclude '*.aab' \
         "$PROJECT_SRC/" "$WORK/"
 fi
 

@@ -3,7 +3,7 @@
 #
 #   bash scripts/wsl/10_run_fake_cam.sh
 #   bash scripts/wsl/10_run_fake_cam.sh --size 640x480 --fps 15
-#   bash scripts/wsl/10_run_fake_cam.sh --image ~/usb-cam-link/_frames/usbcam_frame_0.jpg
+#   bash scripts/wsl/10_run_fake_cam.sh --image ~/ros2-vision-stack/_frames/usbcam_frame_0.jpg
 #
 # 它只依赖 /opt/ros/humble 和 python3-opencv，**不需要先编译工作空间**——
 # 所以它是"ROS 装完就能验链路"的最短路径。
@@ -11,7 +11,7 @@
 # 注意：不要和 02_run_cam.sh 同时跑。同一个话题两个发布者，画面会来回跳。
 set -euo pipefail
 
-WORK="${WORK:-$HOME/usb-cam-link}"
+WORK="${WORK:-$HOME/ros2-vision-stack}"
 PY="${WORK}/scripts/tests/fake_cam.py"
 
 if [ ! -f "$PY" ]; then

@@ -9,7 +9,7 @@
 # 起来之后浏览器打开 http://localhost:8000
 set -euo pipefail
 
-WORK="${WORK:-$HOME/usb-cam-link}"
+WORK="${WORK:-$HOME/ros2-vision-stack}"
 PARAMS="$WORK/ros2_ws/install/cam_viewer/share/cam_viewer/config/viewer.yaml"
 
 # 先判编译产物，再 source。顺序反过来会先撞 ROS 的报错，看不到这句人话。

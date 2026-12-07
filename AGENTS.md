@@ -10,13 +10,16 @@
 frp 公网映射 → 家属手机上的 Android 壳应用。
 
 ```
-usb-cam-link/
+ros2-vision-stack/         # git 根目录，整个项目
 ├── ros2_ws/src/
-│   ├── usb_cam_link/      # 采集节点（V4L2 → CompressedImage）
+│   ├── usb_cam_link/      # ROS 包名（下划线），采集节点（V4L2 → CompressedImage）
 │   └── cam_viewer/        # 网页节点：HTTP + WS + 检测 + 录屏，web/index.html 是前端
 ├── android/               # 家属端壳应用（Compose + M3，单 Activity 三页）
 ├── scripts/               # 设备端启动/体检脚本
 └── docs/                  # 方案、计划、验收记录、常用命令
+
+注意：目录名 `usb-cam-link`（连字符）已拍平取消；ROS 包名 `usb_cam_link`（下划线）保持不变。
+设备上仓库根是 `~/ros2-vision-stack`，脚本里的 `WORK` / `PROJECT` 默认指向它。
 ```
 
 ## 2. 绝对红线
@@ -56,7 +59,7 @@ usb-cam-link/
 ### 构建 / 安装 Android
 
 ```bash
-cd usb-cam-link/android
+cd android
 export JAVA_HOME=~/.../jdk-17          # 必须完整 JDK，VS Code 的 JRE 会缺 jlink
 ./gradlew assembleDebug                # 调试包（有 debug 启动参数）
 ./gradlew assembleRelease              # 发布包（调试签名，可直接覆盖 debug）
@@ -71,12 +74,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 设备上（路径以实际为准，`~/Workplaces/ros2/ros2-vision-stack`）：
 
 ```bash
-cd usb-cam-link/ros2_ws
+cd ros2_ws
 source /opt/ros/humble/setup.bash
 colcon build --symlink-install --packages-select cam_viewer
 pkill -f "cam_viewer/lib/cam_viewer/viewer_node"
 systemd-run --user --collect --unit=camviewer --setenv=DDS_LOCAL=0 \
-  /bin/bash -lc 'bash ~/usb-cam-link/scripts/pi/start_viewer.sh --yolo'
+  /bin/bash -lc 'bash ~/ros2-vision-stack/scripts/pi/start_viewer.sh --yolo'
 ```
 
 启动到 8000 端口可用要 **~30 秒**（要加载 YOLO 模型）——早于 30 秒测到 000 不是故障。

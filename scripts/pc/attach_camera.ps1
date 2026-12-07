@@ -251,6 +251,6 @@ if (-not $result -or ($result -join '') -match 'NO_VIDEO_NODE') {
 $result | ForEach-Object { Write-Host "    $_" -ForegroundColor Green }
 Write-Host ''
 Write-Host '直通完成。接下来在 WSL 里跑体检：' -ForegroundColor Green
-Write-Host '    ~/usb-cam-link/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe' -ForegroundColor Cyan
+Write-Host '    ~/ros2-vision-stack/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe' -ForegroundColor Cyan
 Write-Host ''
 Write-Host '注意：拔插 USB 线、重启 WSL、重启电脑之后都要重新 attach（本脚本再跑一次即可）。' -ForegroundColor DarkGray

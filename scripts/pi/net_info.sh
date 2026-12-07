@@ -8,7 +8,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT="${PROJECT:-$HOME/usb-cam-link}"
+PROJECT="${PROJECT:-$HOME/ros2-vision-stack}"
 VIEWER_CFG="$PROJECT/ros2_ws/src/cam_viewer/config/viewer.yaml"
 
 # 端口以配置为准，别在这里写死：改了 yaml 却看到旧端口，会白查半小时。

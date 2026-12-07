@@ -12,7 +12,7 @@
 
     source /opt/ros/humble/setup.bash
     export ROS_LOCALHOST_ONLY=1
-    python3 /mnt/d/Workplace/robot/usb-cam-link/scripts/wsl/09_dump_frame.py
+    python3 /mnt/d/Workplace/robot/scripts/wsl/09_dump_frame.py
 
 帧会存到 /tmp/usbcam_frame_*.jpg，可以直接拉到 Windows 上看。
 """
@@ -31,7 +31,7 @@ N = int(sys.argv[1]) if len(sys.argv) > 1 else 5
 
 # 默认存到 Windows 侧能看到的位置，省得还要 cp 一遍。
 # 在树莓派上没有 /mnt/d，自动退回 /tmp。
-_WIN_DIR = '/mnt/d/Workplace/robot/usb-cam-link/_frames'
+_WIN_DIR = '/mnt/d/Workplace/robot/_frames'
 OUT_DIR = os.environ.get('OUT_DIR') or (
     _WIN_DIR if os.path.isdir('/mnt/d/Workplace/robot') else '/tmp')
 

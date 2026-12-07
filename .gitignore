@@ -3,3 +3,27 @@ _ref_ros2_yolo/
 
 # 工作区本地数据（记忆、缓存），不入库
 .workbuddy/
+
+# Windows 快捷方式（仓库结构拍平后指向旧目录，会失效）
+*.lnk
+
+# 构建产物与本地缓存（原 usb-cam-link/.gitignore，拍平后提到根）
+build/
+install/
+log/
+__pycache__/
+*.pyc
+*.pt
+*.part
+*.msi
+.vscode/
+.idea/
+# 09_dump_frame.py 抓下来的调试帧
+_frames/
+
+# Android：本地 SDK 路径与构建缓存不入库
+android/.gradle/
+android/local.properties
+android/captures/
+*.apk
+*.aab
