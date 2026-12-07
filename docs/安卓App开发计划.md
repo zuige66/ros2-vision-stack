@@ -519,3 +519,31 @@ App 自带顶栏/底栏，网页再画一遍标题就是两个「看护摄像头
 
 **部署注意**：公网服务返回的是设备上的旧页面，必须把桥接合并到设备 `index.html` 并保留它独有的
 调参面板；备份后再上传，见验收记录 §7.15。
+
+## 21. 紫绿色 / 截图按钮 / 英文包名（2026-12-07 18:52）
+
+§20 的抓帧编码方案方向正确，但首次真机回放画面呈紫绿色，且截图按钮完全没反应。三个独立根因：
+
+**21.1 录像紫绿色**
+- `rgbToNv12()` 把 `Bitmap.getPixels()` 的 `0xAARRGGBB` 通道读反了：`and 0xFF` 是 B 不是 R，
+  `shr 16` 是 R 不是 B。R/B 互换直接造成紫绿偏色。
+- Y 平面按 2×2 块连续写 4 像素，而 NV12 要求 Y 逐行连续；UV 才是 2×2 共用一对。
+- `COLOR_FormatYUV420Flexible` 把具体布局交给编码器，可能选 NV21（V 在前）导致 UV 反序。
+- 修复：通道归位、Y 逐行、UV 用标准 BT.601 full-range 系数、`COLOR_FormatYUV420SemiPlanar` 明确 NV12。
+
+**21.2 截图按钮无反应**
+- 网页定义了 `screenshot()` 却从未给 `tb.shot` 绑定 click，是孤儿函数；另外 `canvas.toBlob()`
+  在该 WebView 上回调不触发。CDP 直接触发 DOM click 曾掩盖了这个问题。
+- 修复：补 `tb.shot.addEventListener('click', screenshot)`；截图改同步 `canvas.toDataURL()` 拿 data URL。
+- 桌面浏览器无桥接时仍用 `<a download>`，行为不变。
+
+**21.3 英文包名**
+- 交付 APK 改 `remote-view-0.3.2.apk`；`UpdateChecker` 优先匹配 `remote-view-*.apk`，
+  兼容旧的 `远程画面-` 资产，最后才退回任意 `.apk`。版本号保持 v0.3.2。
+
+**21.4 排查方法论**（可复用）
+- 不靠 CDP 的 `onclick` / IIFE 内部变量判断绑定与帧状态：`addEventListener` 不体现在 `onclick`，
+  内部变量从外部读不到。以**文件落盘 + logcat + 真实像素**为准。
+- 录像帧数骤降先看 `dumpsys power` 的 `mWakefulness`：熄屏会节流 WebView 定时器，不是编码丢帧。
+- 设备页面改完要复核**线上服务**返回的 DOM，不只是设备文件；服务重载有时序。
+- 详见验收记录 §7.16。

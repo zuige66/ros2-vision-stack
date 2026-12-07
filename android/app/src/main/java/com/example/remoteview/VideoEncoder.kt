@@ -43,9 +43,11 @@ class VideoEncoder(
 
     fun start() {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            // 明确指定 NV12（U 在前）。用 Flexible 时编码器可能选 NV21，
+            // 而我们按 NV12 送数据，UV 反序会直接导致紫绿色偏色。
             setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar,
             )
             setInteger(MediaFormat.KEY_BIT_RATE, width * height * 3)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -139,7 +141,13 @@ class VideoEncoder(
         }
     }
 
-    /** Bitmap → NV12（Y plane + 交错 UV plane），MediaCodec 的 flexible YUV 输入格式。 */
+    /**
+     * Bitmap → NV12（先 Y 平面，再交错的 UV 平面）。
+     *
+     * 两个曾经踩过的坑，别再改回去：
+     * 1. Bitmap.getPixels() 返回 0xAARRGGBB，R 在 bit16、B 在 bit0，不是相反。
+     * 2. Y 平面必须逐行连续写满 w*h，不能按 2x2 块交错写；UV 才是 2x2 共用一个颜色对。
+     */
     private fun rgbToNv12(bitmap: Bitmap, w: Int, h: Int): ByteArray {
         val scaled = if (bitmap.width != w || bitmap.height != h) {
             Bitmap.createScaledBitmap(bitmap, w, h, true)
@@ -152,39 +160,43 @@ class VideoEncoder(
 
         val yuv = ByteArray(w * h * 3 / 2)
         val ySize = w * h
+
+        // Y 平面：逐行连续
         var i = 0
-        var uy = ySize
+        while (i < ySize) {
+            yuv[i] = yOf(argb[i])
+            i++
+        }
+
+        // UV 平面：每 2x2 块取平均得到一个 U/V，按 U、V 交错写（NV12）
+        var uv = ySize
         for (row in 0 until h step 2) {
             for (col in 0 until w step 2) {
-                // 取 2x2 块的四个像素，算一个 UV 对
                 val p0 = argb[row * w + col]
                 val p1 = argb[row * w + col + 1]
                 val p2 = argb[(row + 1) * w + col]
                 val p3 = argb[(row + 1) * w + col + 1]
 
-                yuv[i++] = yOf(p0)
-                yuv[i++] = yOf(p1)
-                yuv[i++] = yOf(p2)
-                yuv[i++] = yOf(p3)
-
-                val r = ((p0 and 0xFF) + (p1 and 0xFF) + (p2 and 0xFF) + (p3 and 0xFF)) / 4
+                // 0xAARRGGBB：R = bit16，G = bit8，B = bit0
+                val r = (((p0 shr 16) and 0xFF) + ((p1 shr 16) and 0xFF) +
+                    ((p2 shr 16) and 0xFF) + ((p3 shr 16) and 0xFF)) / 4
                 val g = (((p0 shr 8) and 0xFF) + ((p1 shr 8) and 0xFF) +
                     ((p2 shr 8) and 0xFF) + ((p3 shr 8) and 0xFF)) / 4
-                val b = (((p0 shr 16) and 0xFF) + ((p1 shr 16) and 0xFF) +
-                    ((p2 shr 16) and 0xFF) + ((p3 shr 16) and 0xFF)) / 4
+                val b = ((p0 and 0xFF) + (p1 and 0xFF) + (p2 and 0xFF) + (p3 and 0xFF)) / 4
 
-                yuv[uy++] = clamp(128 + ((b - r) * 77) / 256)      // U
-                yuv[uy++] = clamp(128 - ((r + g - 2 * b) * 43) / 256) // V
+                // BT.601 full-range：纯红 U≈85 V≈255，纯蓝 U≈255 V≈107
+                yuv[uv++] = clamp(128 + ((-43 * r - 85 * g + 128 * b) / 256))
+                yuv[uv++] = clamp(128 + ((128 * r - 107 * g - 21 * b) / 256))
             }
         }
         return yuv
     }
 
     private fun yOf(argb: Int): Byte {
-        val r = argb and 0xFF
+        val r = (argb shr 16) and 0xFF
         val g = (argb shr 8) and 0xFF
-        val b = (argb shr 16) and 0xFF
-        return clamp((r * 77 + g * 150 + b * 29) / 256)
+        val b = argb and 0xFF
+        return clamp((77 * r + 150 * g + 29 * b) / 256)
     }
 
     private fun clamp(v: Int): Byte = v.coerceIn(0, 255).toByte()

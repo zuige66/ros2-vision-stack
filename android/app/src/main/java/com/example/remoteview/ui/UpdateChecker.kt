@@ -41,21 +41,25 @@ object UpdateChecker {
                 val json = JSONObject(body)
                 val tag = json.optString("tag_name").removePrefix("v")
                 val assets = json.optJSONArray("assets") ?: return@runCatching null
-                // 优先用「远程画面-」开头的新资产名；尚未重传时退回任意 apk，
-                // 免得改了应用名却让检查更新直接失效。
+                // 优先匹配英文资产名 remote-view-*.apk（当前分发命名）；
+                // 兼容旧的「远程画面-」资产，最后才退回任意 apk，
+                // 避免改了命名却让检查更新失效。
                 var apkUrl = ""
+                var legacyUrl = ""
                 var fallbackUrl = ""
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     val name = asset.optString("name")
                     if (!name.endsWith(".apk", ignoreCase = true)) continue
                     val url = asset.optString("browser_download_url")
-                    if (name.startsWith("远程画面-")) {
+                    if (name.startsWith("remote-view-", ignoreCase = true)) {
                         apkUrl = url
                         break
                     }
+                    if (legacyUrl.isEmpty() && name.startsWith("远程画面-")) legacyUrl = url
                     if (fallbackUrl.isEmpty()) fallbackUrl = url
                 }
+                if (apkUrl.isEmpty()) apkUrl = legacyUrl
                 if (apkUrl.isEmpty()) apkUrl = fallbackUrl
                 if (apkUrl.isEmpty()) return@runCatching null
                 UpdateInfo(

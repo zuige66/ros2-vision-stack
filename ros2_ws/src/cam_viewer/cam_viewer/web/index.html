@@ -697,21 +697,28 @@
 
   function screenshot() {
     if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
-    // 截图取的是画布本身，所以检测框会一起被存下来（和眼睛看到的一致）
-    canvas.toBlob((blob) => {
-      if (!blob) { toast('截图失败', true); return; }
-      const name = `远程画面_${stamp()}.png`;
-      const size = (blob.size / 1024).toFixed(0);
-      if (!captureBridge) {
-        saveBlob(blob, name);
-        toast(`已下载截图 ${size}KB`);
-        return;
-      }
-      blobToBase64(blob).then((b64) => {
-        const ok = captureBridge.saveSnapshot(name, b64);
-        toast(ok ? `截图已存到 远程画面/（${size}KB）` : '截图保存失败', !ok);
-      }).catch((e) => toast('截图保存失败：' + e.message, true));
-    }, 'image/png');
+    // 截图取的是画布本身，所以检测框会一起被存下来（和眼睛看到的一致）。
+    // 用同步的 toDataURL：这台 WebView 上 canvas.toBlob 的回调不触发，
+    // 点了按钮等于没反应；toDataURL 直接返回 data URL，不依赖异步回调。
+    let dataUrl;
+    try {
+      dataUrl = canvas.toDataURL('image/png');
+    } catch (e) {
+      toast('截图失败：' + e.message, true);
+      return;
+    }
+    const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const name = `远程画面_${stamp()}.png`;
+    const size = Math.round(b64.length * 3 / 4 / 1024);
+    if (!captureBridge) {
+      // 桌面浏览器：data URL 当作 href 下载，行为不变
+      const a = document.createElement('a');
+      a.href = dataUrl; a.download = name; a.click();
+      toast(`已下载截图 ${size}KB`);
+      return;
+    }
+    const ok = captureBridge.saveSnapshot(name, b64);
+    toast(ok ? `截图已存到 远程画面/（${size}KB）` : '截图保存失败', !ok);
   }
 
   // ---- 录制：定时抓 JPEG 帧交原生 MediaCodec 编码 --------------------
@@ -791,6 +798,8 @@
     toast('开始录制，再点一次停止');
   }
 
+  // 截图按钮以前漏了绑定：screenshot() 定义了却没人调用，点按钮完全没反应。
+  tb.shot.addEventListener('click', screenshot);
   tb.rec.addEventListener('click', toggleRecord);
   tb.boxes.classList.toggle('on', showBoxes);   // 默认是开着框的，按钮初始状态要跟上
 

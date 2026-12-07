@@ -44,9 +44,12 @@ Android 10+ 用 MediaStore 写相册；Android 9 及以下写应用外部私有�
 整个过程**不会弹存储权限**，文件直接落到上述目录。
 
 原理是网页经 `RemoteViewCapture` JS Bridge 把数据交给原生落盘：
-- 截图：canvas → PNG → base64 → `saveSnapshot`。
-- 录像：每 150 ms 从 canvas 抓一帧 JPEG → `appendFrame` → 原生 `MediaCodec` 编 H.264、
+- 截图：canvas → 同步 `toDataURL('image/png')` → base64 → `saveSnapshot`。
+  不用 `canvas.toBlob()`：本机 WebView 的回调不触发，点按钮会毫无反应。
+- 录像：每 150 ms 从 canvas 抓一帧 JPEG → `appendFrame` → 原生 `MediaCodec` 编 H.264（NV12 输入）、
   `MediaMuxer` 封 MP4。WebView 自带的 `MediaRecorder` 在本机产不出分片，故不采用。
+
+> 录像要在屏幕点亮、App 在前台时进行。熄屏会节流 WebView 的 JS 定时器，帧数骤降甚至只剩 1 帧。
 
 桌面浏览器没有这个桥接，截图仍走原来的 `<a download>`，录像会明确提示改用 App。
 桥接只在页面来源等于已配置的服务地址时放行。
@@ -71,6 +74,7 @@ export JAVA_HOME=/path/to/jdk-17
 ./gradlew assembleDebug      # 调试包，约 13 MB
 ./gradlew assembleRelease    # 发布包，约 8.6 MB
 adb install -r app/build/outputs/apk/release/app-release.apk
+# 交付用英文名：把上面的 release 包复制为 remote-view-0.3.2.apk
 ```
 
 首次打开填 `frp 映射后的公网地址`（如 `http://8.219.255.21:18000`）和令牌，先测连接再保存。

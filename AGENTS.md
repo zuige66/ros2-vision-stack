@@ -131,7 +131,7 @@ release 包忽略这些参数（`isDebuggable()` 门控）。
 2. 需要发版时 **升版本号**（`versionCode` / `versionName`），构建 `assembleRelease`。
    注意：同版本号替换资产，老用户不会收到更新提示（检查更新比的是版本号）。
 3. 提交并推送 `main`，打 tag `vX.Y.Z`（网络不稳时 GitHub 建 Release 会自动建 tag）。
-4. 建 Release 并附 APK，资产名 `远程画面-X.Y.Z.apk`：
+4. 建 Release 并附 APK，资产名用英文 `remote-view-X.Y.Z.apk`：
    `POST /repos/zuige66/ros2-vision-stack/releases`，
    再 `POST <upload_url>?name=...` 上传（`Content-Type: application/vnd.android.package-archive`）。
 5. GitHub API 需要 PAT（只走环境变量/本机凭据，不要写进仓库）。
