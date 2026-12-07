@@ -32,6 +32,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -39,6 +43,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -47,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.withFrameNanos
 import com.example.wheelcam.R
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -101,6 +108,35 @@ fun AboutScreen() {
 
     val state = rememberLazyListState()
     val packageInfo = rememberPackageInfo()
+
+    var checking by remember { mutableStateOf(false) }
+    var latestVersion by remember { mutableStateOf<UpdateInfo?>(null) }
+    var checkFailed by remember { mutableStateOf(false) }
+    var checkedOnce by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun runCheck(manual: Boolean) {
+        if (checking) return
+        checking = true
+        checkFailed = false
+        scope.launch {
+            val result = UpdateChecker.latest()
+            checking = false
+            checkedOnce = true
+            result.onSuccess { info ->
+                latestVersion = if (info != null &&
+                    UpdateChecker.isNewer(info.versionName, packageInfo.versionName)
+                ) info else null
+            }.onFailure {
+                checkFailed = manual
+            }
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (!checkedOnce) runCheck(false)
+    }
 
     // 只读 State、不在组合阶段解包：每滚一像素只重画，不重组整页
     val scrollOffset = remember(state, heroHeightPx) {
@@ -138,6 +174,42 @@ fun AboutScreen() {
         ) {
             item { Spacer(Modifier.height(heroHeight)) }
 
+            latestVersion?.let { info ->
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 8.dp)
+                            .clickable { showUpdateDialog = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "发现新版本 v${info.versionName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    "点此查看更新内容",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                )
+                            }
+                            Text(
+                                "查看",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
             item { SectionTitle("开发者") }
             item { DeveloperCard() }
 
@@ -149,6 +221,15 @@ fun AboutScreen() {
                     InfoRow("包名", packageInfo.packageName)
                     AboutDivider()
                     InfoRow("分发方式", "本地侧载（未上架）")
+                    AboutDivider()
+                    UpdateRow(
+                        checking = checking,
+                        checked = checkedOnce,
+                        failed = checkFailed,
+                        latest = latestVersion,
+                        currentVersion = packageInfo.versionName,
+                        onCheck = { runCheck(true) },
+                    )
                 }
             }
 
@@ -170,6 +251,40 @@ fun AboutScreen() {
                     fontSize = 12.sp,
                     color = cs.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                )
+            }
+        }
+
+        if (showUpdateDialog) {
+            latestVersion?.let { info ->
+                AlertDialog(
+                    onDismissRequest = { showUpdateDialog = false },
+                    title = { Text("可更新到 v${info.versionName}") },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                info.notes.ifBlank { "本次更新请见 Release 页面。" },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showUpdateDialog = false
+                            UpdateChecker.open(context, info.apkUrl)
+                        }) { Text("下载") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showUpdateDialog = false
+                            UpdateChecker.open(context, info.releaseUrl)
+                        }) { Text("打开发布页") }
+                    },
                 )
             }
         }
@@ -242,6 +357,46 @@ private fun rememberPackageInfo(): PackageInfoLite {
             )
         }.getOrDefault(PackageInfoLite("-", 0, context.packageName))
     }
+}
+
+@Composable
+private fun UpdateRow(
+    checking: Boolean,
+    checked: Boolean,
+    failed: Boolean,
+    latest: UpdateInfo?,
+    currentVersion: String,
+    onCheck: () -> Unit,
+) {
+    val status = when {
+        checking -> "检查中…"
+        failed -> "检查失败"
+        latest != null -> "可更新到 v${latest.versionName}"
+        checked -> "已是最新"
+        else -> "点此检查"
+    }
+    ListItem(
+        headlineContent = { Text("检查更新", style = MaterialTheme.typography.bodyLarge) },
+        supportingContent = {
+            Text(
+                if (latest != null) "当前 v$currentVersion" else "从 GitHub Release 获取最新版本",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        trailingContent = {
+            Text(
+                status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (latest != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(enabled = !checking, onClick = onCheck),
+    )
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package com.example.wheelcam.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +47,12 @@ data class ProbeResult(val message: String, val ok: Boolean)
 fun SetupScreen(
     initialUrl: String,
     initialToken: String,
+    keepScreenOn: Boolean,
+    pauseOnLeave: Boolean,
+    autoResume: Boolean,
+    onKeepScreenOn: (Boolean) -> Unit,
+    onPauseOnLeave: (Boolean) -> Unit,
+    onAutoResume: (Boolean) -> Unit,
     validateUrl: (String) -> Boolean,
     probe: suspend (String, String) -> ProbeResult,
     onSave: (String, String) -> Unit,
@@ -62,7 +71,7 @@ fun SetupScreen(
             .padding(horizontal = 20.dp, vertical = 20.dp),
     ) {
         Text(
-            "连接",
+            "设置",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground,
         )
@@ -179,5 +188,77 @@ fun SetupScreen(
                 )
             }
         }
+
+        Spacer(Modifier.height(28.dp))
+        Text(
+            "画面设置",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        )
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column {
+                SettingSwitch(
+                    title = "保持屏幕常亮",
+                    subtitle = "观看时不自动熄屏",
+                    checked = keepScreenOn,
+                    onChange = onKeepScreenOn,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                )
+                SettingSwitch(
+                    title = "切走时暂停",
+                    subtitle = "离开画面页就断开视频流，不耗流量",
+                    checked = pauseOnLeave,
+                    onChange = onPauseOnLeave,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                )
+                SettingSwitch(
+                    title = "回来自动续播",
+                    subtitle = "返回画面页自动重连，不用再点继续",
+                    checked = autoResume,
+                    onChange = onAutoResume,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitch(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    androidx.compose.foundation.layout.Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier.padding(start = 12.dp),
+        )
     }
 }

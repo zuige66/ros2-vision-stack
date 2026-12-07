@@ -48,6 +48,7 @@ fun statusText(state: PlayerUiState): String = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppTopBar(
+    title: String,
     state: PlayerUiState,
     onInfo: () -> Unit,
 ) {
@@ -62,7 +63,7 @@ fun AppTopBar(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "看护摄像头",
+                    title,
                     style = MaterialTheme.typography.titleLarge,
                     color = cs.onSurface,
                 )
@@ -105,7 +106,7 @@ fun AppBottomNav(selected: Int, onSelect: (Int) -> Unit) {
             selected = selected == 1,
             onClick = { onSelect(1) },
             icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-            label = { Text("连接") },
+            label = { Text("设置") },
         )
         NavigationBarItem(
             selected = selected == 2,

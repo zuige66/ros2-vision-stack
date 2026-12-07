@@ -13,6 +13,30 @@ object Prefs {
     private const val NAME = "wheelcam"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_TOKEN = "token"
+    private const val KEY_KEEP_ON = "keep_screen_on"
+    private const val KEY_PAUSE_ON_LEAVE = "pause_on_leave"
+    private const val KEY_AUTO_RESUME = "auto_resume"
+
+    fun keepScreenOn(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_KEEP_ON, true)
+
+    fun setKeepScreenOn(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_KEEP_ON, value).apply()
+    }
+
+    fun pauseOnLeave(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PAUSE_ON_LEAVE, true)
+
+    fun setPauseOnLeave(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PAUSE_ON_LEAVE, value).apply()
+    }
+
+    fun autoResume(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_RESUME, true)
+
+    fun setAutoResume(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_RESUME, value).apply()
+    }
 
     fun hasConfig(context: Context): Boolean = baseUrl(context).isNotEmpty()
 

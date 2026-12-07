@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyKeepScreenOn()
 
         url = Prefs.buildUrl(this)
         // QA 钩子（仅 debug）：-e screen about 直达关于；--ez paused true 以暂停态起
@@ -110,7 +110,11 @@ class MainActivity : ComponentActivity() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 WheelCamTheme(darkTheme = true) {
-                    AppTopBar(state = uiState, onInfo = { showInfo = true })
+                    AppTopBar(
+                        title = if (tab == 1) "设置" else "画面",
+                        state = uiState,
+                        onInfo = { showInfo = true },
+                    )
                 }
             }
         }
@@ -144,6 +148,15 @@ class MainActivity : ComponentActivity() {
                         1 -> SetupScreen(
                             initialUrl = Prefs.baseUrl(this@MainActivity),
                             initialToken = Prefs.token(this@MainActivity),
+                            keepScreenOn = Prefs.keepScreenOn(this@MainActivity),
+                            pauseOnLeave = Prefs.pauseOnLeave(this@MainActivity),
+                            autoResume = Prefs.autoResume(this@MainActivity),
+                            onKeepScreenOn = {
+                                Prefs.setKeepScreenOn(this@MainActivity, it)
+                                applyKeepScreenOn()
+                            },
+                            onPauseOnLeave = { Prefs.setPauseOnLeave(this@MainActivity, it) },
+                            onAutoResume = { Prefs.setAutoResume(this@MainActivity, it) },
                             validateUrl = { raw -> Prefs.isValidBaseUrl(Prefs.normalize(raw, "").first) },
                             probe = { rawUrl, rawToken -> probeConnection(rawUrl, rawToken) },
                             onSave = { rawUrl, rawToken ->
@@ -199,14 +212,16 @@ class MainActivity : ComponentActivity() {
     private fun selectTab(next: Int) {
         if (next == tab) return
         if (tab == 0) {
-            // 离开画面：断流省流量（只隐藏不停连接的话，公网仍在传）
             wasPlayingBeforeTabSwitch = !paused && uiState.status is LinkStatus.Playing
-            pauseStream()
+            if (Prefs.pauseOnLeave(this)) {
+                // 离开画面：断流省流量（只隐藏不停连接的话，公网仍在传）
+                pauseStream()
+            }
         }
         tab = next
         topBarView?.visibility = if (next == 2) View.GONE else View.VISIBLE
         webView?.visibility = if (next == 0) View.VISIBLE else View.GONE
-        if (next == 0 && wasPlayingBeforeTabSwitch && url.isNotEmpty()) {
+        if (next == 0 && wasPlayingBeforeTabSwitch && url.isNotEmpty() && Prefs.autoResume(this)) {
             // 回到画面：自动续播，避免家属再点一次
             wasPlayingBeforeTabSwitch = false
             paused = false
@@ -467,6 +482,14 @@ class MainActivity : ComponentActivity() {
         webView?.destroy()
         webView = null
         super.onDestroy()
+    }
+
+    private fun applyKeepScreenOn() {
+        if (Prefs.keepScreenOn(this)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun isDebuggable(): Boolean =

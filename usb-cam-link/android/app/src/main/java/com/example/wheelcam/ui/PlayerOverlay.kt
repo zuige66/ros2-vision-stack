@@ -73,7 +73,8 @@ fun PlayerOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(16.dp),
+                    // 抬到网页工具条上方，避免和「全屏/调参…」那排图标叠在一起
+                    .padding(end = 16.dp, bottom = 76.dp),
             ) {
                 ExtendedFloatingActionButton(
                     onClick = onTogglePause,
