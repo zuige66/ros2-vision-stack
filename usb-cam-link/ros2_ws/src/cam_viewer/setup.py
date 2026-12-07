@@ -19,6 +19,10 @@ setup(
             glob('config/*.yaml')),
         (os.path.join('share', package_name, 'web'),
             glob('cam_viewer/web/*')),
+        # Material Web 组件是 web/vendor/ 下的独立文件，glob('web/*') 只到一层，
+        # 不单独声明的话 install 里没有 vendor 目录，浏览器拿 404、组件不升级。
+        (os.path.join('share', package_name, 'web', 'vendor'),
+            glob('cam_viewer/web/vendor/*')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

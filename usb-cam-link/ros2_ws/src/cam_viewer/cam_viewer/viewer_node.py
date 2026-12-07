@@ -330,10 +330,11 @@ class ViewerNode(Node):
 class WebServer(threading.Thread):
     """aiohttp 跑在独立线程，避免和 rclpy.spin 抢同一个事件循环。"""
 
-    def __init__(self, node, page_provider):
+    def __init__(self, node, page_provider, web_root=None):
         super().__init__(name='http-server', daemon=True)
         self.node = node
         self.page_provider = page_provider
+        self.web_root = web_root
 
     def run(self):
         asyncio.run(self._serve())
@@ -366,6 +367,10 @@ class WebServer(threading.Thread):
     async def _serve(self):
         app = web.Application(middlewares=[self._auth])
         app.router.add_get('/', self._index)
+        # 页面用 Material Web 组件，是单独的 vendor/*.js；没有这条路由时浏览器拿 404，
+        # 自定义元素不会升级，页面只剩裸文本。
+        if self.web_root and os.path.isdir(os.path.join(self.web_root, 'vendor')):
+            app.router.add_static('/vendor', os.path.join(self.web_root, 'vendor'))
         app.router.add_get('/ws', self._ws)
         app.router.add_get('/health', self._health)
         runner = web.AppRunner(app, access_log=None)
@@ -490,7 +495,7 @@ def main(args=None):
 
     node.load_detector()
     node.start_worker()
-    WebServer(node, page_provider).start()
+    WebServer(node, page_provider, web_root=os.path.dirname(page_path)).start()
 
     try:
         rclpy.spin(node)
