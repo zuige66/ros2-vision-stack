@@ -179,9 +179,12 @@
   }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.bad { color: var(--md-sys-color-error); }
+  body.embed header, body.embed footer { display: none !important; }
+  body.embed .app { grid-template-rows: minmax(0, 1fr); }
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).has("embed")) document.body.classList.add("embed");</script>
 
 <div class="app">
   <header>

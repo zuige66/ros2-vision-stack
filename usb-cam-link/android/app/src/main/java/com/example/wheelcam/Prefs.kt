@@ -34,7 +34,13 @@ object Prefs {
 
     fun buildUrl(baseUrl: String, token: String): String {
         if (baseUrl.isEmpty()) return ""
-        return if (token.isEmpty()) "$baseUrl/" else "$baseUrl/?token=${Uri.encode(token)}"
+        // embed=1：App 自带顶栏/底栏，网页自己的标题和状态条就重复了；页面据此隐藏 header/footer
+        val suffix = "embed=1"
+        return if (token.isEmpty()) {
+            "$baseUrl/?$suffix"
+        } else {
+            "$baseUrl/?token=${Uri.encode(token)}&$suffix"
+        }
     }
 
     /**

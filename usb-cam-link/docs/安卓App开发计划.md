@@ -343,7 +343,49 @@ adb shell am start -n com.example.wheelcam/.SetupActivity --ez paused true  # �
 - 用 `chrome --headless --window-size=390,844` 截图会得到 **526px 宽**的布局（Chrome 有最小窗口宽度），
   误判成页面横向溢出。正确做法是 CDP `Emulation.setDeviceMetricsOverride`。
 
-## 13. 后续（v0.2 起）
+## 13. 真机部署与仓库分叉（2026-12-07 13:20）
+
+网页这次不是在 Windows 上改完就算，直接部署到了设备，过程中暴露两件事。
+
+### 服务端改动（缺一不可）
+
+1. `viewer_node.py` 原来只注册 `/`、`/ws`、`/health`，`/vendor/material-web.js` 是 404，
+   自定义元素不会升级、页面只剩裸文本。已加：
+   `if os.path.isdir(web_root/vendor): app.router.add_static('/vendor', ...)`。
+2. `setup.py` 的 `glob('cam_viewer/web/*')` **不含子目录**，vendor 不会装进 install；
+   而且改成 `web/*` 后会把 `vendor/` 目录本身当文件拷，构建直接报
+   `can't copy ... web/vendor`。现在拆成两条：`web/*.html` + 显式 `web/vendor/material-web.js`。
+3. `colcon --symlink-install` 生成的 vendor 软链目标是 `build/.../vendor/material-web.js`，
+   而 build 里并没有这个文件 → 软链悬空、`isdir` 为假、静态路由仍不注册。
+   现场做法是往 `install/.../web/vendor/` 放**实体文件**。这个属于 colcon 的坑，后续应改在构建脚本里处理。
+
+### embed 模式
+
+App 自带顶栏/底栏，网页再画一遍标题就是两个「看护摄像头」。App 的 URL 现在固定带 `embed=1`：
+
+- `body.embed header, body.embed footer { display:none }`
+- `body.embed .app { grid-template-rows: minmax(0, 1fr) }` —— 只写 display:none 会让唯一剩下的
+  `main` 落进 `auto` 行，画面贴顶、下面大片黑；必须同时改行模板。
+
+### 仓库分叉（未解决，需决定）
+
+设备上那份仓库有 **4 个从未推送到 GitHub 的本地提交**（`2ccfba9` 卡死判定、
+`a4cd908` 网页调参/服务端出图/告警、`721817d` 一键起节点+CI、`afabd06` 脚本路径/ONNX），
+远端这 9 个提交里没有它们。`git pull --rebase` 在 `index.html` 冲突（本地功能 JS vs 新版 UI），
+已 `--abort` 回退，**没有丢任何东西**。
+
+本次部署的临时做法：
+
+- 以设备 HEAD 的 `index.html` 为底，把新 UI 套上去（保留「调参」面板与快捷键 T），
+  手工 scp 回设备；
+- 设备侧 `viewer_node.py` / `setup.py` / `index.html` 的改动**未提交**，只在工作区；
+- 手机 APK 用 Windows 仓库构建（0.3.0），与设备源码不要求同步。
+
+**要彻底解决**，需要把设备那 4 个提交推到 GitHub，再与远端这 9 个做一次真正的合并
+（不是 rebase）——这属于需要你拍板的事，我没动。
+
+## 14. 后续（v0.2 起）
+
 
 
 
