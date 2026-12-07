@@ -306,7 +306,45 @@ adb shell am start -n com.example.wheelcam/.SetupActivity --ez paused true  # �
 必须同时 `min-width: 0`；`#tb-rec span` 有 `min-width: 3.4em`，只写 `.toolbar button span{display:none}`
 压不住它（ID 选择器优先级更高），要显式覆盖。
 
-## 12. 后续（v0.2 起）
+## 12. 网页 UI 重构（Material Web，2026-12-07）
+
+用户反馈「页面还是很丑、左上角绿点难看、要 Google 开源组件、不要之前样式」，于是把
+`index.html` 的样式与结构推倒重写，JS 逻辑保留。
+
+### 组件与产物
+
+- 用 `@material/web@2.5.0`：`md-icon-button`、`md-dialog`、`md-text-button`、`md-circular-progress`
+- 用 esbuild 打成单文件 `web/vendor/material-web.js`（**76 KB**），页面用 `<script type="module">` 本地加载，不走 CDN
+- 主题通过 `--md-sys-color-*` 变量接管，深色底 `#0f1113`、主色 `#9ad4d2`
+
+### 新结构
+
+| 区域 | 内容 |
+|---|---|
+| 顶栏 | 标题 + `渲染 fps / 码率 Mbps / 端到端 ms` 三个数字，**无绿点、无边框、无卡片** |
+| 视频 | 纯黑 `main`，canvas 等比适配 |
+| 工具条 | 单行圆形 `md-icon-button` ×5（全屏/检测框/详情/截图/录制），去掉文字标签 |
+| 详情 | `md-dialog`：当前帧 header + `/health` |
+| 页脚 | 只留 收发 与 连接 |
+
+### 为了少改 JS 做的三处适配
+
+1. `dot.classList.toggle('on', on)` → `document.body.classList.toggle('live', on)`（绿点元素删除）
+2. `details.classList.toggle('show')` → `md-dialog` 的 `show()/close()`、`details.open`
+3. 录制计时原来写进按钮里的 `<span>`，改成写 `title` / `aria-label`
+
+### 踩坑
+
+- **全局 `* { margin: 0; padding: 0 }` 会把 `md-dialog` 顶到左上角**：Material 的 dialog 内部用
+  `margin: inherit` 做居中，宿主的 margin 被重置成 0 后，fixed + inset:0 就贴在左上。
+  改成只重置 `h1/h3/p/pre`。
+- `md-icon-button` 的图标槽是**默认 slot**，写成 `slot="icon"` 反而不会被渲染（assignedSlot=null，
+  SVG 尺寸 0）。直接放 `<svg>` 即可。
+- 用 `chrome --headless --window-size=390,844` 截图会得到 **526px 宽**的布局（Chrome 有最小窗口宽度），
+  误判成页面横向溢出。正确做法是 CDP `Emulation.setDeviceMetricsOverride`。
+
+## 13. 后续（v0.2 起）
+
 
 
 

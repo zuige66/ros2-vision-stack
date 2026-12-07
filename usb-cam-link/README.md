@@ -625,8 +625,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 > `adb shell am start -n com.example.wheelcam/.MainActivity -e screen about`
 > 直达关于页（`setup` / `info` 同理）；`--ez paused true` 以暂停态启动，用来验证"零流量"。
 
-网页在手机竖屏（≤640px）下另有一套紧凑 HUD：指标只留 渲染 / 端到端 / 码率 / 清晰度 四个胶囊，
-工具条收成单行图标（长按有提示），页脚只留 收/发 与 连接。桌面宽度保持原样。
+网页在 2026-12-07 整体重做，改为 **Google 官方 Material Web Components**（`@material/web` 2.5，
+打包成单个 76 KB 的 `web/vendor/material-web.js`，不依赖 CDN）：
+
+- 顶栏只有标题 + 三个数字（fps / Mbps / ms），**去掉了原来那个会呼吸的小绿点**
+- 视频区纯黑，没有边框/卡片/统计块
+- 工具条是单行圆形图标（全屏 / 检测框 / 详情 / 截图 / 录制），详情用 `md-dialog`
+- 页脚只留 收发 与 连接
+- 原来那 8 个指标块：关键的三个留在顶栏，其余进「详情」弹窗
 
 阶段 1 的前提没变：**设备端先把码率压到 1.7 Mbps 以内**（`-p width:=640 -p height:=480 -p fps:=15.0`），
 服务器出网 < 2 Mbps 时重连救不了，只会看到延迟越积越大。
