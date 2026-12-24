@@ -20,14 +20,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            python3-aiohttp python3-opencv python3-numpy v4l-utils
+            python3-aiohttp python3-opencv python3-numpy python3-smbus2 v4l-utils
 
       - name: colcon build
         shell: bash
         run: |
           set -euo pipefail
           source /opt/ros/humble/setup.bash
-          cd usb-cam-link/ros2_ws
+          cd ros2_ws
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 
       - name: pytest（纯函数，不需要设备）
@@ -35,14 +35,14 @@ jobs:
         run: |
           set -euo pipefail
           source /opt/ros/humble/setup.bash
-          python3 -m pytest -q usb-cam-link/ros2_ws/src/cam_viewer/test
+          python3 -m pytest -q ros2_ws/src/cam_viewer/test
 
       - name: launch 文件语法
         shell: bash
         run: |
           set -euo pipefail
           source /opt/ros/humble/setup.bash
-          source usb-cam-link/ros2_ws/install/setup.bash
+          source ros2_ws/install/setup.bash
           ros2 launch cam_viewer bringup.launch.py --show-args
 
   frontend:
@@ -50,4 +50,4 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - run: node usb-cam-link/scripts/tests/web_ui_smoke.js
+      - run: node scripts/tests/web_ui_smoke.js

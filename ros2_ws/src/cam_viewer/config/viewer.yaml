@@ -1,0 +1,95 @@
+# cam_viewer 节点参数
+cam_viewer:
+  ros__parameters:
+    # 订阅的话题，必须和 usb_cam 的 topic 一致
+    topic: "/image_raw/compressed"
+
+    # 检测权重。留空 = 纯预览（不画框，CPU 几乎不占）。
+    # 设成 ~/yolov8n.pt 之类才会启用；文件不存在或没装 ultralytics 都会
+    # 自动退化为纯预览，不会让节点起不来。
+    model: "/home/ubuntu/yolov8n.onnx"
+
+    # 推理输入尺寸。640 是 YOLOv8 的默认值，树莓派上不要调大；
+    # 416 实测推理约 100ms，精度够用。
+    imgsz: 416
+
+    # 置信度与 NMS 阈值
+    conf: 0.4
+    iou: 0.7
+
+    # 只检某些类别：逗号分隔的类别 id，例如 "0" 只看人、"0,2,3" 看人/车/摩托。
+    # 留空 = 80 类全检。这里刻意用字符串而不是数组，
+    # 因为 YAML 里的 classes: [] 是"元素类型未知的空数组"，ROS 2 参数无法推断类型。
+    classes_csv: ""
+
+    # 推理线程数（ONNX Runtime 与 torch 都用它）。树莓派 4B/5 建议 2：
+    # 实测 4 线程会把 4 核占满（~340% CPU），推流抖动大；2 线程单帧只慢
+    # ~20ms，但留出两个核给推流/解码/IMU，画面更稳。x86 可给到物理核数。
+    threads: 2
+
+    # 检测刷新率上限（Hz，0 = 不限，追着采集帧跑）。8fps 足够跟手，
+    # 框滞后约一个推理周期；设 0 时推理线程会持续占满给定线程数。
+    det_fps: 8.0
+
+    # 网页服务。bind 改成 127.0.0.1 就只允许本机访问。
+    port: 8000
+    bind: "0.0.0.0"
+
+    # 预览推流帧率上限（0 = 采集帧全推）。画面与推理解耦：推理慢不会
+    # 拖慢画面；采集 30fps 时这里设 20 可省约 1/3 带宽，只发最新帧不积压。
+    # 想让画面跟满 30fps 就设 30.0。
+    stream_fps: 30.0
+
+    # 访问令牌。留空 = 不校验，局域网用法和以前一模一样。
+    # 一旦要做内网穿透 / 端口映射 / 给别人看，必须填，否则扫到端口的人
+    # 都能看画面。填了之后访问方式变成：
+    #   http://<host>:8000/?token=<令牌>
+    # 首次访问会种一个 7 天 Cookie，之后刷新页面、ws 重连都不用再带参数。
+    # /health 不校验，方便外面 curl 探活。
+    # 本地部署时填入真实令牌（不要提交到 git；仓库内保持空）
+    token: ""
+
+    # ===== 可选能力，缺东西会自动退化，不影响纯预览 =====
+
+    # 摄像头设备节点。网页上的曝光/增益滑条通过 v4l2-ctl 读写它，
+    # 和采集节点的 device 指向同一个。没有 v4l-utils 时该接口返回 503。
+    device: "/dev/video0"
+
+    # 检测结果同时发到 ROS 话题（vision_msgs/Detection2DArray），
+    # 别的节点才订阅得到。没装 ros-$ROS_DISTRO-vision-msgs 就只丢这条能力，
+    # 网页照常画框。header.stamp 用原帧时间戳，方便和多传感器对齐。
+    dets_topic: "/detections"
+    frame_id: "camera_optical_frame"
+
+    # 事件告警：人形出现 / 离开时 POST 一条 JSON 到这个地址。
+    # 任何收 webhook 的都行（ntfy、企业微信机器人、自己写的转发）。
+    # 只在"状态跳变"时发一次，不是每帧一条。留空 = 不发。
+    webhook: ""
+
+    # ===== IMU（MPU6050，I2C1）=====
+    # true 时独立线程读传感器，网页 /ws/imu 推送姿态（网页可切到 IMU 视图）。
+    # false = 完全不碰 I2C，行为和以前一样。
+    # 硬件不在线 / 没装 smbus2 不会影响视频，只在网页显示"IMU 不可用"。
+    imu_enabled: true
+    imu_bus: 1
+    imu_addr: 104          # 0x68；AD0 接 3V3 时为 105 (0x69)
+    imu_hz: 100.0
+    # 姿态滤波：mahony（默认）/ madgwick 用开源库 ahrs 的四元数滤波（6 轴，
+    # 无磁力计，在线估陀螺零偏）；kalman 是内置一维卡尔曼。
+    # 没装 ahrs/numpy 时自动退回 kalman，不影响出流。
+    imu_filter: "mahony"
+    # MPU6050 数字低通滤波档位（DLPF_CFG）：0~6，3 = 加速度 44Hz / 陀螺 42Hz。
+    imu_dlpf: 3
+    # 无硬件调试用：true 时用带零漂的仿真数据，网页照常看到姿态变化
+    imu_mock: false
+
+    # ===== 红外测温（MLX90614，I2C1，与 MPU6050 共用总线）=====
+    # GY-906 等模块 4 脚：VCC->3V3(pin1)、GND->GND(pin6)、
+    # SDA->GPIO2(pin3)、SCL->GPIO3(pin5)，和 MPU6050 并联即可。
+    # 地址出厂固定 0x5A（十进制 90），与 0x68 不冲突，无需改线。
+    # 网页「传感器」页显示物体温度与环境温度；ir_enabled=false 关闭该功能。
+    ir_enabled: true
+    ir_bus: 1
+    ir_addr: 90            # 0x5A
+    ir_hz: 4.0             # 读取频率（Hz），MLX90614 内部刷新率有限，4Hz 足够
+    ir_mock: false         # 无硬件演示用；imu_mock 与 ir_mock 都开才是全仿真
