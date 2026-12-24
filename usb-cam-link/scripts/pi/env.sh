@@ -13,6 +13,12 @@
 : "${PROJECT:=$HOME/usb-cam-link}"
 export PROJECT
 
+# 用户级 systemd 需要 XDG_RUNTIME_DIR；部分 ssh 会话不会自动带上，
+# 缺了会报 "Failed to connect to bus: No medium found"，这里兜底补上。
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
+
 # sort -V 让多个发行版并存时挑版本号最大的那个；只有一个时结果不变。
 ROS_SETUP="$(ls -d /opt/ros/*/setup.bash 2>/dev/null | sort -V | tail -1 || true)"
 if [ -z "$ROS_SETUP" ]; then

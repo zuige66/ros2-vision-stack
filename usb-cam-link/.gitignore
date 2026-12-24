@@ -10,3 +10,6 @@ __pycache__/
 .idea/
 # 09_dump_frame.py 抓下来的调试帧
 _frames/
+# 临时备份文件
+*.bak
+*.bak.*

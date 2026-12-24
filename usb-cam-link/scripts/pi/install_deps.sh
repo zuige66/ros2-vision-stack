@@ -16,11 +16,26 @@ sudo apt-get update
 sudo apt-get install -y "${PKGS[@]}"
 
 echo
+echo "==> 姿态滤波库 ahrs（MIT，https://github.com/Mayitzin/ahrs）"
+# 仓库里带了 wheel（离线可装），pip 源缺包时也不至于装不上；
+# 没装 ahrs 时 cam_viewer 会自动退回内置卡尔曼，不影响出流。
+if /usr/bin/python3 -c 'import ahrs' 2>/dev/null; then
+    echo "  ahrs 已安装：$(/usr/bin/python3 -c 'import ahrs; print(ahrs.__version__)')"
+else
+    WHEEL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wheels/ahrs-0.4.0-py3-none-any.whl"
+    SRC="$WHEEL"
+    [ -f "$WHEEL" ] || SRC="ahrs"
+    pip3 install --user --no-deps "$SRC" 2>/dev/null || \
+        pip3 install --user --no-deps --break-system-packages "$SRC"
+    /usr/bin/python3 -c 'import ahrs; print("  ahrs", ahrs.__version__)'
+fi
+
+echo
 echo "==> 版本确认"
 /usr/bin/python3 - <<'PY'
 import sys
 print(f"  python  {sys.version.split()[0]}")
-for mod in ('aiohttp', 'cv2', 'numpy'):
+for mod in ('aiohttp', 'cv2', 'numpy', 'ahrs'):
     try:
         m = __import__(mod)
         print(f"  {mod:8s}{getattr(m, '__version__', '?')}")

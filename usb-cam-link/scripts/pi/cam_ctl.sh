@@ -10,6 +10,10 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 用户级 systemd 需要 XDG_RUNTIME_DIR；部分 ssh 会话不会自动带上，兜底补上。
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
 PROJECT="${PROJECT:-$HOME/usb-cam-link}"
 PROBE="$PROJECT/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe"
 UNITS=(usb-cam cam-viewer)

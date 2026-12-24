@@ -1,13 +1,16 @@
 """网页端预览节点：订阅 CompressedImage -> HTTP + WebSocket -> 浏览器 canvas。
 
-线程布局（和参考项目一致，理由见 docs/设计说明.md）：
+线程布局（预览与推理彻底解耦，画面不再等检测）：
 
-    ROS 执行器线程   只订阅、只把最新一帧塞进槽位，立刻返回
-    推理 worker      取帧 -> （可选）YOLO 推理 -> 写输出槽 + 版本号+1
+    ROS 执行器线程   只订阅：覆盖最新一帧、拼帧头（带最近一次检测结果缓存）、
+                     写输出槽并版本号+1，立刻返回；单帧耗时 < 1ms
+    推理 worker      独立线程取最新帧做（可选）YOLO 推理，结果只写检测缓存
     aiohttp 线程     每个连接每 5ms 查一次版本号，变了就推
 
-为什么不在回调里推理：回调跑在 executor 上，推理一次十几毫秒，
-期间消息只能排队，延迟会越堆越高。回调里只做一件事——覆盖最新帧。
+为什么这样改：旧实现是"取帧 -> 推理 -> 写输出槽"，推理 ~100ms 直接卡住
+出帧，画面掉到 10fps 且每帧都要等推理结束才发，体感延迟 100ms 以上。
+解耦后画面按采集帧率直通（可配 stream_fps 节流），检测框异步更新、最多
+滞后一个推理周期；网页延迟大幅下降，检测帧率照样是模型的速度。
 
 为什么检测是可选的：没有 ultralytics / 没有权重时，节点照样能当纯预览用，
 只是不画框。这样"先把链路跑通"和"加检测"两件事解耦，出问题好定位。
@@ -73,6 +76,35 @@ def jpeg_size(buf):
     return 0, 0
 
 
+def transcode_jpeg(jpeg, maxw=640, quality=58):
+    """低带宽连接用：缩小并重编码一帧 JPEG（只在公网/慢链路按需启用）。
+
+    云服务器/家庭上行带宽往往只有 1 Mbps 左右，720p 原始 MJPG ~55KB/帧，
+    20fps 就是 ~9 Mbps，会把 frp 隧道塞满、延迟涨到几秒。公网连接改发
+    小图 + 低帧率。Pi 5 上 720p→640px 编码约 5~7ms/帧，失败返回 None，
+    调用方回退原图（宁可画质高也别断流）。
+    """
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return None
+    try:
+        img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        h, w = img.shape[:2]
+        if maxw and 0 < maxw < w:
+            img = cv2.resize(
+                img, (maxw, max(1, round(h * maxw / w))),
+                interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(
+            '.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+        return buf.tobytes() if ok else None
+    except Exception:
+        return None
+
+
 # ---------- V4L2 控件读写（走 v4l2-ctl） ----------
 # 为什么不自己写 ioctl：这几行要的就是"改一个值"，用 CLI 一行能跑、
 # 终端里能原样复现，出错时把 stderr 直接甩给前端，比包一层 struct 好排查。
@@ -132,9 +164,20 @@ class ViewerNode(Node):
         self.classes = [
             int(x) for x in str(classes_csv).replace(' ', '').split(',') if x
         ]
+        # 推理线程数（ONNX Runtime / torch 都用它）。树莓派给 2：4 核里留
+        # 两个核给推流、JPEG 解码和 IMU，比 4 线程只慢 ~20ms，但 CPU 从
+        # 340% 降到 ~200%，画面和延迟抖动明显更小。
         self.threads = self.declare_parameter('threads', 4).value
+        # 检测刷新率上限（Hz，0 = 不限，追着采集帧跑）。推理比预览慢时
+        # 限制它别一直占满 CPU；树莓派上 8fps 足够跟手，框滞后 ~100ms。
+        self.det_fps = float(
+            self.declare_parameter('det_fps', 0.0).value)
         self.port = self.declare_parameter('port', 8000).value
         self.bind = self.declare_parameter('bind', '0.0.0.0').value
+        # 预览推流帧率上限（0 = 每个采集帧都推）。采集 30fps 时设 20 可省
+        # 约 1/3 带宽；画面只发最新帧，不会因为节流而积压。
+        self.stream_fps = float(
+            self.declare_parameter('stream_fps', 20.0).value)
         # 访问令牌。留空 = 不校验（局域网用法和以前完全一样）；
         # 一旦要暴露到公网（内网穿透 / 端口映射），必须填一个，否则谁扫到
         # 端口谁就能看你家画面。
@@ -151,6 +194,27 @@ class ViewerNode(Node):
         # 留空 = 不发。看护那套"家属收推送"靠它，比上 MQTT 省事。
         self.webhook = str(self.declare_parameter('webhook', '').value or '')
 
+        # ===== IMU（MPU6050，I2C）=====
+        # imu_enabled=false 时完全不碰 I2C，行为和以前一模一样；
+        # 打开后由独立线程读传感器，网页 /ws/imu 推送姿态，视频链路不受影响。
+        # 硬件不在线（或没装 smbus2）也不会让节点起不来，只在网页显示不可用。
+        self.imu_enabled = bool(
+            self.declare_parameter('imu_enabled', True).value)
+        self.imu_bus = int(self.declare_parameter('imu_bus', 1).value)
+        # 0x68 = 104；AD0 接 3V3 则是 0x69 = 105
+        self.imu_addr = int(self.declare_parameter('imu_addr', 104).value)
+        self.imu_hz = float(self.declare_parameter('imu_hz', 100.0).value)
+        # 姿态滤波：mahony（默认）/ madgwick 走 ahrs 库的四元数滤波；
+        # kalman 用内置一维卡尔曼；没装 ahrs 时自动退回 kalman。
+        self.imu_filter = str(
+            self.declare_parameter('imu_filter', 'mahony').value or 'mahony')
+        # MPU6050 数字低通：3=加速度 44Hz / 陀螺 42Hz（100Hz 采样下更干净）
+        self.imu_dlpf = int(self.declare_parameter('imu_dlpf', 3).value)
+        # 无硬件调试：true 时用带零漂的仿真数据，网页照常能看到姿态变化
+        self.imu_mock = bool(
+            self.declare_parameter('imu_mock', False).value)
+        self.imu = None
+
         self._cond = threading.Condition()
         self._raw = None            # (jpeg, lat_ms, recv_wall, stamp)
         self._raw_seq = 0
@@ -158,6 +222,7 @@ class ViewerNode(Node):
         self._version = 0
         self._stopping = False
         self._model = None
+        self._model_kind = ''        # 'onnx' | 'torch'
         self._detector_error = ''
         self._frames_in = 0
         self._frames_out = 0
@@ -166,6 +231,17 @@ class ViewerNode(Node):
         self._t0 = time.time()
         self._last_frame_wall = 0.0
         self._person = False        # 上一次的人形在场状态，只在跳变时告警
+        # 检测缓存：推理线程只写这里，推流线程每帧拷贝引用到帧头。
+        # 列表整体替换、从不原地修改，读方拿旧引用也是完整一帧的结果。
+        self._dets = []
+        self._det_at = 0.0          # 最近一次推理完成时刻（monotonic）
+        self._det_stamp = None
+        self._infer_times = []
+        self._dims = (0, 0)         # 原图宽高（从首帧/推理结果拿一次）
+        # 预览节流令牌桶：采集 30fps、上限设 20 时按 2/3 比例均匀丢帧，
+        # 而不是"每两帧推一帧"掉到 15fps。
+        self._stream_tokens = 1.0
+        self._stream_token_t = 0.0
 
         # BEST_EFFORT + depth 1：和发布端保持一致，只留最新一帧。
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -217,24 +293,83 @@ class ViewerNode(Node):
         if not jpeg:
             return
 
-        # 第一帧单独打一次：这是"订阅真的通了"的唯一直接证据。
-        # 没有它的话，页面没画面时无法区分"没收到"和"收到了没渲染"。
-        if self._frames_in == 0:
-            self.get_logger().info(f'收到第一帧：{len(jpeg)} 字节，开始推流')
-
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        first = self._frames_in == 0
+        stamp_ns = msg.header.stamp
+        stamp = stamp_ns.sec + stamp_ns.nanosec * 1e-9
         now_wall = time.time()
+        now_mono = time.monotonic()
         # 跨机延迟要求两端时钟同步，否则这个数字没有意义（见 README）。
         # 时间戳缺失时给 -1 而不是 0：0 会被前端显示成"延迟 0.0ms"，
         # 看起来像测准了，其实根本没测。
         lat_ms = (now_wall - stamp) * 1000.0 if stamp > 0 else -1.0
 
         with self._cond:
-            self._raw = (jpeg, lat_ms, now_wall, msg.header.stamp)
+            self._raw = (jpeg, lat_ms, now_wall, stamp)
             self._raw_seq += 1
             self._frames_in += 1
             self._last_frame_wall = now_wall
+
+            if self._dims[0] == 0 or self._dims[1] == 0:
+                w0, h0 = jpeg_size(jpeg)
+                if w0 and h0:
+                    self._dims = (w0, h0)
+
+            # 只有预览真正发出去的帧才算 frames_out；被 stream_fps 节流
+            # 跳过或被新帧覆盖的帧计入 dropped，/health 里一眼看得出来。
+            emit = True
+            if self.stream_fps > 0:
+                if self._stream_token_t > 0:
+                    dt = max(0.0, now_mono - self._stream_token_t)
+                    # 容量放到 2：30fps 采集 + 20fps 上限时允许按 2/3 比例
+                    # 均匀出帧（约 20fps）；只留 1 个令牌会被 33ms 帧间隔
+                    # 量化成"每两帧发一帧"=15fps。
+                    self._stream_tokens = min(
+                        2.0, self._stream_tokens + dt * self.stream_fps)
+                self._stream_token_t = now_mono
+                if self._stream_tokens >= 1.0:
+                    self._stream_tokens -= 1.0
+                else:
+                    emit = False
+
+            if emit:
+                w, h = self._dims
+                dets = self._dets          # 引用整体替换，不用深拷贝
+                det_age_ms = (
+                    round((now_mono - self._det_at) * 1000.0, 1)
+                    if self._det_at > 0 else -1.0)
+                header = {
+                    'w': w,
+                    'h': h,
+                    # 单帧字节数：前端用它算真实码率和 JPEG 体积。
+                    # 同一个 720p 场景，37KB 和 200KB 的区别基本就是"糊"与"清楚"，
+                    # 这是不看画面也能判断画面质量的一个硬指标。
+                    'bytes': len(jpeg),
+                    'det': self._model is not None,
+                    'dets': dets,
+                    'infer_ms': round(self._infer_ms, 2),
+                    # 画面延迟：采集端时间戳 -> 本进程收到帧。真正卡顿的
+                    # 推理等待已经不在这条路径上了（检测框异步滞后）。
+                    'lat_ms': round(lat_ms, 2),
+                    'n': len(dets),
+                    # 检测结果缓存距今多久：画框比画面慢一个推理周期，
+                    # 前端/排障可以据此判断框是不是旧的。
+                    'det_age_ms': det_age_ms,
+                    'fps': round(self.push_fps(), 1),
+                }
+                header_bytes = json.dumps(
+                    header, separators=(',', ':')).encode()
+                self._out = (jpeg, header_bytes)
+                self._version += 1
+                self._frames_out += 1
+                self._push_times.append(now_mono)
+                if len(self._push_times) > 60:
+                    del self._push_times[0]
+
             self._cond.notify()
+
+        if first:
+            # 第一帧单独打一次：这是"订阅真的通了"的唯一直接证据。
+            self.get_logger().info(f'收到第一帧：{len(jpeg)} 字节，开始推流')
 
     # ---------- 检测模型（可选） ----------
 
@@ -252,11 +387,37 @@ class ViewerNode(Node):
             return
 
         try:
+            if path.lower().endswith('.onnx'):
+                # .onnx 走轻量 onnxruntime 路径：线程数可控、无 ultralytics
+                # 每帧开销。失败会往下落到 ultralytics 兜底。
+                from .onnx_detector import OnnxYolo
+                model = OnnxYolo(
+                    path, imgsz=int(self.imgsz), conf=float(self.conf),
+                    iou=float(self.iou), classes=self.classes,
+                    threads=int(self.threads))
+                import numpy as np
+                warm = np.zeros(
+                    (model.size[0], model.size[1], 3), dtype=np.uint8)
+                model.infer(warm)
+                self._model = model
+                self._model_kind = 'onnx'
+                self.get_logger().info(
+                    f'检测已启用：{path}（ONNX Runtime, '
+                    f'size={model.size[1]}x{model.size[0]}, '
+                    f'threads={self.threads}, '
+                    f'det_fps={self.det_fps if self.det_fps > 0 else "不限"}）')
+                return
+        except Exception as exc:  # noqa: BLE001 - ONNX 路径失败再试旧路径
+            self.get_logger().warn(
+                f'轻量 ONNX 推理不可用，回退 ultralytics：{exc}')
+
+        try:
             import torch
             from ultralytics import YOLO
 
             torch.set_num_threads(max(1, int(self.threads)))
             self._model = YOLO(path)
+            self._model_kind = 'torch'
             # 预热一次，把首帧的模型初始化开销挪到启动阶段
             import numpy as np
             warm = np.zeros((self.imgsz, self.imgsz, 3), dtype=np.uint8)
@@ -265,6 +426,7 @@ class ViewerNode(Node):
                 f'检测已启用：{path}（imgsz={self.imgsz}, threads={self.threads}）')
         except Exception as exc:  # noqa: BLE001 - 任何异常都退化为纯预览
             self._model = None
+            self._model_kind = ''
             self._detector_error = str(exc)
             self.get_logger().warn(f'加载检测模型失败，退化为纯预览：{exc}')
 
@@ -276,6 +438,10 @@ class ViewerNode(Node):
         img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
         if img is None:
             return [], 0, 0
+
+        if self._model_kind == 'onnx':
+            h, w = img.shape[:2]
+            return self._model.infer(img), w, h
 
         results = self._model.predict(
             img,
@@ -314,56 +480,103 @@ class ViewerNode(Node):
         self._worker_thread.start()
 
     def _worker(self):
+        """推理线程：只追最新帧，结果写检测缓存，绝不碰预览输出槽。
+
+        推理比采集慢（Pi 上 ONNX416 ~100ms vs 采集 33ms）时，这里自然只
+        处理到部分采集帧（约 9~10fps），中间帧被合并掉；预览线程完全
+        不等它，所以画面帧率与推理速度无关。
+        """
+        if self._model is None:
+            return
+        min_interval = 1.0 / self.det_fps if self.det_fps > 0 else 0.0
+        next_t = 0.0
         last_seq = 0
         while not self._stopping:
+            wait = 0.0
             with self._cond:
                 while self._raw_seq == last_seq and not self._stopping:
                     self._cond.wait(0.5)
                 if self._stopping:
                     return
-                jpeg, lat_ms, _, stamp = self._raw
+                if min_interval > 0:
+                    wait = next_t - time.monotonic()
+            # det_fps 限速：等下一轮推理时间窗。期间来了新帧不积压，
+            # 醒来直接取最新帧——旧帧没有推理价值。
+            if wait > 0:
+                end = time.monotonic() + wait
+                while not self._stopping:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        break
+                    time.sleep(min(0.02, left))
+                if self._stopping:
+                    return
+            with self._cond:
+                jpeg, _, _, stamp = self._raw
                 last_seq = self._raw_seq
+            next_t = time.monotonic() + min_interval
 
-            dets, w, h, infer_ms = [], 0, 0, 0.0
-            if self._model is not None:
-                t0 = time.perf_counter()
-                try:
-                    dets, w, h = self._infer(jpeg)
-                except Exception as exc:  # noqa: BLE001
-                    self.get_logger().warn(
-                        f'推理失败（这一帧跳过）：{exc}', throttle_duration_sec=5.0)
-                infer_ms = (time.perf_counter() - t0) * 1000.0
-                self._infer_ms = infer_ms
-                self._publish_dets(dets, stamp)
-                self._maybe_alert(dets)
-
-            if w == 0 or h == 0:
-                w, h = jpeg_size(jpeg)
-
-            header = {
-                'w': w,
-                'h': h,
-                # 单帧字节数：前端用它算真实码率和 JPEG 体积。
-                # 同一个 720p 场景，37KB 和 200KB 的区别基本就是"糊"与"清楚"，
-                # 这是不看画面也能判断画面质量的一个硬指标。
-                'bytes': len(jpeg),
-                'det': self._model is not None,
-                'dets': dets,
-                'infer_ms': round(infer_ms, 2),
-                'lat_ms': round(lat_ms, 2),
-                'n': len(dets),
-                'fps': round(self.push_fps(), 1),
-            }
-            header_bytes = json.dumps(header, separators=(',', ':')).encode()
+            t0 = time.perf_counter()
+            dets, w, h = [], 0, 0
+            err = ''
+            try:
+                dets, w, h = self._infer(jpeg)
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+            infer_ms = (time.perf_counter() - t0) * 1000.0
+            done_mono = time.monotonic()
 
             with self._cond:
-                self._out = (jpeg, header_bytes)
-                self._version += 1
-                self._frames_out += 1
-                now = time.monotonic()
-                self._push_times.append(now)
-                if len(self._push_times) > 40:
-                    del self._push_times[0]
+                self._infer_ms = infer_ms
+                if not err:
+                    self._dets = dets
+                    self._det_at = done_mono
+                    self._det_stamp = stamp
+                if w and h:
+                    self._dims = (w, h)
+                self._infer_times.append(done_mono)
+                if len(self._infer_times) > 20:
+                    del self._infer_times[0]
+
+            if err:
+                self.get_logger().warn(
+                    f'推理失败（这一帧跳过）：{err}', throttle_duration_sec=5.0)
+                continue
+
+            self._publish_dets(dets, stamp)
+            self._maybe_alert(dets)
+
+    def infer_fps(self):
+        if len(self._infer_times) < 2:
+            return 0.0
+        span = self._infer_times[-1] - self._infer_times[0]
+        if span <= 0:
+            return 0.0
+        return (len(self._infer_times) - 1) / span
+
+    def start_imu(self):
+        """启动 IMU 采集线程（可选）。失败不致命，视频照常。"""
+        if not self.imu_enabled:
+            self.get_logger().info('IMU 未启用（imu_enabled=false）')
+            return
+        try:
+            from .imu import HAS_AHRS, ImuReader
+            self.imu = ImuReader(
+                bus=self.imu_bus, addr=self.imu_addr,
+                rate=self.imu_hz, mock=self.imu_mock,
+                filter_kind=self.imu_filter, dlpf=self.imu_dlpf)
+            self.imu.start()
+            note = ''
+            if self.imu_filter in ('mahony', 'madgwick') and not HAS_AHRS:
+                note = '（未装 ahrs/numpy，已退回内置卡尔曼）'
+            self.get_logger().info(
+                f'IMU 采集线程已启动：i2c-{self.imu_bus} '
+                f'0x{self.imu_addr:02x}，{self.imu_hz:.0f}Hz，'
+                f'滤波={self.imu_filter}{note}'
+                f'（mock={self.imu_mock}）')
+        except Exception as exc:  # noqa: BLE001 - IMU 是可选能力
+            self.imu = None
+            self.get_logger().warn(f'IMU 启动失败（视频不受影响）：{exc}')
 
     def push_fps(self):
         if len(self._push_times) < 2:
@@ -484,11 +697,16 @@ class ViewerNode(Node):
                 'version': self._version,
                 'fps': round(self.push_fps(), 1),
                 'infer_ms': round(self._infer_ms, 2),
+                'infer_fps': round(self.infer_fps(), 1),
                 'detector': self._model is not None,
                 'detector_error': self._detector_error,
+                'stream_fps_limit': self.stream_fps,
+                'det_fps_limit': self.det_fps,
+                'det_threads': int(self.threads),
+                'det_age_ms': self._det_age_ms(),
                 'topic': self.topic,
-                # 前端用它显示"服务端丢弃"：worker 只取最新一帧，
-                # frames_in - frames_out 就是被合并掉的帧数。
+                # 前端用它显示"服务端丢弃"：被 stream_fps 节流跳过、或
+                # 还没推理就被新帧覆盖的帧都算，frames_in - frames_out。
                 'dropped': max(0, self._frames_in - self._frames_out),
                 'uptime_s': round(time.time() - self._t0, 1),
                 # 最后一帧是多久以前：外部探活靠它区分"进程活着"和"画面活着"。
@@ -498,21 +716,40 @@ class ViewerNode(Node):
                     if self._last_frame_wall else -1),
                 'bind': self.bind,
                 'port': self.port,
+                'imu': self._imu_health(),
             }
+
+    def _det_age_ms(self):
+        """检测缓存距今毫秒数；还没推理过返回 -1。"""
+        if self._det_at <= 0:
+            return -1.0
+        return round((time.monotonic() - self._det_at) * 1000.0, 1)
+
+    def _imu_health(self):
+        """IMU 精简状态。没启用/没硬件时也返回结构，前端不用猜字段。"""
+        if self.imu is None:
+            return {'enabled': False, 'valid': False, 'error': ''}
+        info = dict(self.imu.health())
+        info['enabled'] = True
+        return info
 
     def shutdown(self):
         with self._cond:
             self._stopping = True
             self._cond.notify_all()
+        imu = getattr(self, 'imu', None)
+        if imu is not None:
+            imu.stop()
 
 
 class WebServer(threading.Thread):
     """aiohttp 跑在独立线程，避免和 rclpy.spin 抢同一个事件循环。"""
 
-    def __init__(self, node, page_provider):
+    def __init__(self, node, page_provider, web_root=None):
         super().__init__(name='http-server', daemon=True)
         self.node = node
         self.page_provider = page_provider
+        self.web_root = web_root
 
     def run(self):
         asyncio.run(self._serve())
@@ -548,7 +785,10 @@ class WebServer(threading.Thread):
     async def _serve(self):
         app = web.Application(middlewares=[self._auth])
         app.router.add_get('/', self._index)
+        if self.web_root and os.path.isdir(os.path.join(self.web_root, 'vendor')):
+            app.router.add_static('/vendor', os.path.join(self.web_root, 'vendor'))
         app.router.add_get('/ws', self._ws)
+        app.router.add_get('/ws/imu', self._ws_imu)
         app.router.add_get('/health', self._health)
         app.router.add_get('/snapshot.jpg', self._snapshot)
         app.router.add_get('/api/controls', self._controls_get)
@@ -643,6 +883,37 @@ class WebServer(threading.Thread):
         ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=0)
         await ws.prepare(request)
 
+        # 每条连接独立的码率/帧率上限：
+        # - 局域网连接照旧 20fps 原始 720p（浏览器直连，带宽不是问题）
+        # - 公网经 frp 转发的连接默认降到 8fps + 640px JPEG（约 0.5~0.7Mbps），
+        #   否则云服务器 1Mbps 被占满后 /health 都要排队好几秒，画面更卡
+        # - 可通过 ?mode=low&fps=..&maxw=..&q=.. 覆盖，便于按链路调
+        # 前端私网页面带 ?lan=1；公网页面带 ?mode=low；旧页面漏参数时，
+        # 来自回环（frp 把公网连接转到 127.0.0.1）的连接也按 low 处理。
+        q = request.query
+        remote = request.remote or ''
+        from_loop = remote in ('127.0.0.1', '::1')
+        explicit = any(k in q for k in ('fps', 'maxw', 'q', 'mode', 'lan'))
+        low = (q.get('mode') == 'low') or (from_loop and not explicit)
+        max_cap = self.node.stream_fps if self.node.stream_fps > 0 else 30.0
+        fps_cap = min(max_cap, 8.0) if low else max_cap
+        maxw = 640 if low else 0
+        quality = 58
+        try:
+            if 'fps' in q:
+                # 显式 fps 可覆盖 low 预设，但仍不超过全局 stream_fps 上限
+                fps_cap = max(1.0, min(float(q['fps']), max_cap))
+            if 'maxw' in q:
+                maxw = max(0, min(int(q['maxw']), 1920))
+            if 'q' in q:
+                quality = max(25, min(int(q['q']), 90))
+        except (TypeError, ValueError):
+            pass
+        loop = asyncio.get_running_loop()
+        tokens = 1.0
+        token_t = time.monotonic()
+        scaled_cache = (None, None)   # (version, transcoded jpeg)
+
         # 只发不收的服务端收不到客户端的 CLOSE 帧：关掉标签页之后，这个
         # handler 会一直往一条已经断掉的连接里 sender，直到某次写失败才发现，
         # 期间 ws.closed 一直是 False。开一个 reader 任务把帧读空（客户端本来
@@ -665,9 +936,76 @@ class WebServer(threading.Thread):
                 if jpeg is None or version == last:
                     await asyncio.sleep(0.005)
                     continue
+                now = time.monotonic()
+                tokens = min(2.0, tokens + (now - token_t) * fps_cap)
+                token_t = now
+                if tokens < 1.0:
+                    await asyncio.sleep(0.005)
+                    continue
+                tokens -= 1.0
                 last = version
+
+                out_jpeg = jpeg
+                out_header = header
+                if maxw > 0:
+                    if scaled_cache[0] != version:
+                        scaled = await loop.run_in_executor(
+                            None, transcode_jpeg, jpeg, maxw, quality)
+                        scaled_cache = (version, scaled)
+                    scaled = scaled_cache[1]
+                    if scaled is not None:
+                        out_jpeg = scaled
+                        try:
+                            hdr = json.loads(header)
+                            # 前端按 header.bytes 算实时码率，必须跟着实际发送字节走
+                            hdr['bytes'] = len(scaled)
+                            hdr['scaled'] = maxw
+                            out_header = json.dumps(
+                                hdr, separators=(',', ':')).encode()
+                        except Exception:
+                            out_header = header
                 await ws.send_bytes(
-                    struct.pack('<I', len(header)) + header + jpeg)
+                    struct.pack('<I', len(out_header)) + out_header + out_jpeg)
+        except (ConnectionResetError, asyncio.CancelledError):
+            pass
+        finally:
+            reader.cancel()
+            await ws.close()
+        return ws
+
+    async def _ws_imu(self, request):
+        """IMU 姿态流：JSON 文本帧，按快照 seq 变化推送（100Hz 左右）。
+
+        和画面 WS 同一条鉴权中间件；页面通过 ?token= 或 7 天 Cookie 放行。
+        帧很小（约 300 字节），100Hz 也就 30KB/s，手机 4G 都无压力。
+        """
+        ws = web.WebSocketResponse(heartbeat=30.0)
+        await ws.prepare(request)
+
+        imu = getattr(self.node, 'imu', None)
+        if imu is None:
+            await ws.send_str(json.dumps({
+                'valid': False, 'error': 'imu_disabled', 'enabled': False}))
+            await ws.close()
+            return ws
+
+        async def drain():
+            try:
+                async for _ in ws:
+                    pass
+            except (ConnectionResetError, asyncio.CancelledError):
+                pass
+
+        reader = asyncio.create_task(drain())
+        last = -1
+        try:
+            while not ws.closed:
+                snap, seq = imu.snapshot()
+                if seq == last:
+                    await asyncio.sleep(0.005)
+                    continue
+                last = seq
+                await ws.send_str(json.dumps(snap, separators=(',', ':')))
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         finally:
@@ -724,7 +1062,8 @@ def main(args=None):
 
     node.load_detector()
     node.start_worker()
-    WebServer(node, page_provider).start()
+    node.start_imu()
+    WebServer(node, page_provider, web_root=os.path.dirname(page_path)).start()
 
     try:
         rclpy.spin(node)

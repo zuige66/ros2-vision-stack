@@ -3,489 +3,815 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>USB 摄像头 · 实时画面</title>
+<title>远程画面 · 实时画面</title>
+<link rel="icon" href="data:,">
 <style>
-  :root {
-    --bg: #0a0c10;
-    --panel: #12161c;
-    --line: #222a34;
-    --text: #e6edf3;
-    --muted: #8b98a5;
-    --accent: #3fb950;
-    --warn: #d29922;
-    --bad: #f85149;
-    --info: #58a6ff;
+  @font-face {
+    font-family: "Nunito";
+    src: url("vendor/fonts/nunito-latin.woff2") format("woff2");
+    font-weight: 200 1000;
+    font-style: normal;
+    font-display: swap;
   }
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-
+  :root {
+    color-scheme: dark;
+    --bg: #0a0a0a;
+    --bg-deep: #050505;
+    --panel: #141414;
+    --panel-2: #1c1c1c;
+    --text: #f5f5f5;
+    --muted: #a8a8a8;
+    --faint: #767676;
+    --line: #242424;
+    --line-strong: #3a3a3a;
+    --accent: #f5f5f5;
+    --accent-ink: #0a0a0a;
+    --radius: 18px;
+    --radius-lg: 26px;
+    --sans: "Nunito", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Source Han Sans SC", system-ui, sans-serif;
+    --mono: "Nunito", "Noto Sans SC", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  h1, h2, h3, p, pre { margin: 0; }
   html, body {
     height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: -apple-system, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    font-family: var(--sans);
+    font-weight: 600;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
   }
+  button, input { font-family: inherit; }
+  button { color: inherit; }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  [hidden], #hidden-metrics { display: none !important; }
+
+  /* ---- 悬浮提示：所有说明都放这里，不在页面塞小字 ---- */
+  [data-tip] { position: relative; }
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 14px);
+    transform: translate(-50%, 6px);
+    padding: 10px 16px;
+    border-radius: 14px;
+    background: var(--text);
+    color: var(--accent-ink);
+    font: 700 16px/1.35 var(--sans);
+    letter-spacing: .01em;
+    width: max-content;
+    max-width: min(78vw, 380px);
+    white-space: normal;
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity .14s ease, transform .14s ease, visibility .14s;
+    z-index: 80;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+  }
+  [data-tip]:hover::after,
+  [data-tip]:focus-visible::after,
+  [data-tip]:focus-within::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+  }
+  [data-tip-pos="down"]::after {
+    bottom: auto;
+    top: calc(100% + 14px);
+  }
+  [data-tip-pos="right"]::after {
+    left: auto;
+    right: 0;
+    transform: translate(0, 6px);
+  }
+  [data-tip-pos="right"]:hover::after,
+  [data-tip-pos="right"]:focus-visible::after { transform: translate(0, 0); }
+  [data-tip-pos="left"]::after {
+    left: auto;
+    right: 0;
+    bottom: auto;
+    top: calc(100% + 14px);
+    transform: translate(0, 6px);
+  }
+  [data-tip-pos="left"]:hover::after,
+  [data-tip-pos="left"]:focus-visible::after { transform: translate(0, 0); }
 
   .app {
     height: 100%;
     display: grid;
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    background: var(--bg);
   }
 
+  /* ---- 顶栏 ---- */
   header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 10px 18px;
+    gap: 24px;
+    min-height: 84px;
+    padding: 14px 26px;
     border-bottom: 1px solid var(--line);
-    background: linear-gradient(180deg, #10141a, #0a0c10);
-    flex-wrap: wrap;
+    background: var(--bg);
   }
-
-  .brand { display: flex; align-items: center; gap: 10px; }
-
-  .dot {
-    width: 9px; height: 9px; border-radius: 50%;
-    background: var(--bad);
-    box-shadow: 0 0 0 0 rgba(248, 81, 73, .6);
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  header h1 {
+    font-size: 24px;
+    line-height: 1.1;
+    font-weight: 800;
+    letter-spacing: .01em;
+    white-space: nowrap;
+  }
+  .live-dot {
+    width: 11px;
+    height: 11px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: #333;
     transition: background .2s;
-    flex: none;
   }
-  .dot.on {
-    background: var(--accent);
-    animation: pulse 2s infinite;
-  }
-  @keyframes pulse {
-    0%   { box-shadow: 0 0 0 0 rgba(63, 185, 80, .55); }
-    70%  { box-shadow: 0 0 0 7px rgba(63, 185, 80, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0); }
-  }
+  body.live .live-dot { background: var(--text); animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .35; } }
 
-  .brand h1 {
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: .02em;
-  }
-
-  .brand span.sub {
-    font-size: 12px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    font-family: ui-monospace, "SF Mono", Consolas, monospace;
-  }
-
-  .stats {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-
-  .chip {
-    display: flex;
-    align-items: baseline;
-    gap: 5px;
-    padding: 4px 9px;
+  /* Material Web 3 tabs：分段式切换，选中项为实心白底黑字 */
+  md-tabs.mode-tabs {
+    --md-primary-tab-container-color: transparent;
+    --md-primary-tab-container-elevation: 0;
+    --md-primary-tab-container-height: 46px;
+    --md-primary-tab-container-shape: 999px;
+    --md-primary-tab-active-indicator-color: transparent;
     border: 1px solid var(--line);
-    border-radius: 7px;
-    background: var(--panel);
-    font-size: 11px;
+    border-radius: 999px;
+    padding: 3px;
+    min-width: 0;
+    flex: 0 0 auto;
+    background: transparent;
+  }
+  /* 去掉 Material tabs 自带的底部分隔线（part="divider"），保持纯分段胶囊 */
+  md-tabs.mode-tabs::part(divider) {
+    display: none;
+  }
+  md-tabs.mode-tabs md-primary-tab {
+    --md-primary-tab-container-color: transparent;
+    --md-primary-tab-container-elevation: 0;
+    --md-primary-tab-label-text-font: var(--sans);
+    --md-primary-tab-label-text-size: 20px;
+    --md-primary-tab-label-text-weight: 800;
+    --md-primary-tab-label-text-color: var(--muted);
+    --md-primary-tab-hover-label-text-color: var(--text);
+    --md-primary-tab-hover-state-layer-opacity: 0;
+    --md-primary-tab-focus-label-text-color: var(--text);
+    --md-primary-tab-active-label-text-color: var(--accent-ink);
+    --md-primary-tab-active-hover-label-text-color: var(--accent-ink);
+    --md-primary-tab-active-focus-label-text-color: var(--accent-ink);
+    --md-primary-tab-active-hover-state-layer-opacity: 0;
+    --md-primary-tab-active-indicator-color: transparent;
+    --md-primary-tab-active-indicator-height: 0;
+    min-width: 104px;
+    border-radius: 999px;
+    transition: background .16s ease;
+  }
+  md-tabs.mode-tabs md-primary-tab[active] {
+    background: var(--text);
+  }
+
+  .metrics {
+    margin-left: auto;
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .metric {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    min-width: 104px;
+    padding: 2px 22px;
+    border-left: 1px solid var(--line);
+    cursor: default;
+  }
+  .metric:first-child { border-left: 0; }
+  .metric-label {
+    font-size: 15px;
+    line-height: 1.2;
+    font-weight: 700;
     color: var(--muted);
     white-space: nowrap;
   }
-  .chip b {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
+  .metric-val {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
     font-variant-numeric: tabular-nums;
-    font-family: ui-monospace, "SF Mono", Consolas, monospace;
-    /* 每个数字位给固定宽度并右对齐：数值在 "--" / "9" / "1234.5" 之间变化时
-       宽度不变，右边的所有 chip 就不会被推着左右跳。tabular-nums 只保证
-       单个数字等宽，管不了位数变化，所以必须显式占位。 */
-    display: inline-block;
-    text-align: right;
   }
-  .chip i {
+  .metric-val b {
+    font-size: 32px;
+    line-height: 1;
+    font-weight: 800;
+    color: var(--text);
+  }
+  .metric-val i {
     font-style: normal;
-    font-size: 10px;
-    color: var(--muted);
-    display: inline-block;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--faint);
   }
-  /* 宽度按"这个值最大能多长"给：帧率 3 位、延迟 6 位（9999.9）、
-     码率 5 位（99.99）、帧大小 6 位（1024.5）。给足之后数值怎么跳都不变宽。 */
-  #s-fps    { min-width: 3ch; }
-  #s-lat    { min-width: 6ch; }
-  #s-rate   { min-width: 5ch; }
-  #s-size   { min-width: 6ch; }
-  #s-infer  { min-width: 5ch; }
-  #s-sharp  { min-width: 5ch; }
-  #s-obj    { min-width: 4ch; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
-  #s-drop   { min-width: 5ch; }
-  #s-verdict { min-width: 4ch; }   /* 两个汉字 = 4ch，永远占住 */
 
-  .chip.warn b, .chip.warn i { color: var(--warn); }
-  .chip.good b, .chip.good i { color: var(--accent); }
-  .chip.bad  b, .chip.bad  i { color: var(--bad); }
-  .chip.off { opacity: .45; }
-
+  /* ---- 画面区 ---- */
   main {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 14px;
     min-height: 0;
-    background:
-      radial-gradient(1200px 600px at 50% -10%, #141a22 0%, transparent 70%),
-      var(--bg);
+    background: var(--bg-deep);
+    overflow: hidden;
   }
-
   #view {
+    display: block;
     max-width: 100%;
     max-height: 100%;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    box-shadow: 0 18px 48px rgba(0, 0, 0, .55);
-    background: #000;
-    cursor: zoom-in;
+    width: auto;
+    height: auto;
+    flex: 0 0 auto;
   }
-  /* 全屏的是整个 stage 而不是 canvas：canvas 单独全屏时工具条不在全屏元素里，
-     一进全屏按钮就全没了，演示时想中途截图/录制必须先退出全屏。 */
-  #stage:fullscreen { padding: 0; background: #000; }
-  #stage:fullscreen #view { border: 0; border-radius: 0; cursor: zoom-out; }
+  #stage:fullscreen { background: #000; }
+  #stage:fullscreen #view { max-width: 100vw; max-height: 100vh; }
+
+  .stage-frame {
+    position: absolute;
+    inset: 18px;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .stage-frame::before, .stage-frame::after,
+  .stage-frame i {
+    content: "";
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border: 0 solid rgba(245, 245, 245, .32);
+  }
+  .stage-frame::before { top: 0; left: 0; border-top-width: 2px; border-left-width: 2px; }
+  .stage-frame::after { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+  .stage-frame i:nth-child(1) { top: 0; right: 0; border-top-width: 2px; border-right-width: 2px; }
+  .stage-frame i:nth-child(2) { bottom: 0; left: 0; border-bottom-width: 2px; border-left-width: 2px; }
+  body.imu-mode .stage-frame { display: none; }
 
   .overlay {
     position: absolute;
     inset: 0;
+    z-index: 4;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    pointer-events: none;
+    gap: 16px;
+    padding: 24px;
+    background: rgba(6, 6, 6, .92);
     color: var(--muted);
-    font-size: 13px;
-    transition: opacity .25s;
+    text-align: center;
+    transition: opacity .22s ease;
   }
-  .overlay.hide { opacity: 0; }
-  .overlay .big { font-size: 15px; color: var(--text); }
+  .overlay.hide { opacity: 0; pointer-events: none; }
+  .overlay .big { font-size: 22px; font-weight: 800; color: var(--text); letter-spacing: .01em; }
+  .overlay #ov-sub { font-size: 16px; font-weight: 600; color: var(--muted); }
+  .spin {
+    --md-circular-progress-active-indicator-color: var(--text);
+    --md-circular-progress-size: 38px;
+    width: 38px;
+    height: 38px;
+  }
 
-  /* 详情面板：按钮或 I 键开合。放着原始 header 和 /health，排查时不用开终端。
-     底部给工具条让出 60px，两者同时打开也不会叠在一起。 */
-  .details {
-    position: absolute;
-    left: 14px;
-    bottom: 74px;
-    max-width: min(520px, 60vw);
-    max-height: 46vh;
-    overflow: auto;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    background: rgba(10, 12, 16, .88);
-    backdrop-filter: blur(6px);
-    font-family: ui-monospace, "SF Mono", Consolas, monospace;
-    font-size: 11px;
-    line-height: 1.55;
-    color: var(--muted);
-    display: none;
-  }
-  .details.show { display: block; }
-  .details h2 {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--info);
-    letter-spacing: .04em;
-    margin-bottom: 4px;
-    font-family: inherit;
-  }
-  .details pre { white-space: pre-wrap; word-break: break-all; }
-  .details .sec + .sec { margin-top: 10px; }
-
-  /* 调参面板：曝光/增益这类值以前只能改 yaml 再重启（树莓派上等于断流几秒）。
-     滑条直接写 V4L2 控件，拖动就能看到画面变亮，值从驱动回读。 */
-  .tune {
-    position: absolute;
-    right: 14px;
-    bottom: 74px;
-    width: 268px;
-    max-height: 46vh;
-    overflow: auto;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    background: rgba(10, 12, 16, .9);
-    backdrop-filter: blur(6px);
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--muted);
-    display: none;
-  }
-  .tune.show { display: block; }
-  .tune h2 {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--info);
-    letter-spacing: .04em;
-    margin-bottom: 6px;
-  }
-  .tune .row { margin-top: 8px; }
-  .tune .row .top {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .tune .row b {
-    color: var(--text);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    font-family: ui-monospace, "SF Mono", Consolas, monospace;
-  }
-  .tune input[type=range] {
-    width: 100%;
-    margin-top: 2px;
-    accent-color: var(--accent);
-    cursor: pointer;
-  }
-  .tune .err { color: var(--bad); word-break: break-all; }
-  .tune a { color: var(--info); text-decoration: none; }
-  .tune a:hover { text-decoration: underline; }
-
-  /* 工具条：快捷键只在页面拿到焦点时才生效（切到别的窗口、或者点过浏览器
-     地址栏之后 keydown 就收不到了），所以检测框/截图/录制必须有鼠标能点的入口。 */
+  /* ---- 工具条（Material Web 图标按钮） ---- */
   .toolbar {
     position: absolute;
     left: 50%;
-    bottom: 16px;
+    bottom: 20px;
+    z-index: 6;
     transform: translateX(-50%);
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    max-width: calc(100% - 28px);
+    gap: 4px;
     padding: 8px;
-    border: 1px solid var(--line);
-    border-radius: 13px;
-    background: rgba(14, 18, 24, .84);
-    backdrop-filter: blur(10px);
-    box-shadow: 0 12px 34px rgba(0, 0, 0, .5);
-    z-index: 6;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: rgba(20, 20, 20, .92);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .5);
   }
+  md-filled-tonal-icon-button.tool {
+    --md-filled-tonal-icon-button-container-color: transparent;
+    --md-filled-tonal-icon-button-container-width: 54px;
+    --md-filled-tonal-icon-button-container-height: 54px;
+    --md-filled-tonal-icon-button-container-shape: 999px;
+    --md-filled-tonal-icon-button-icon-color: var(--muted);
+    --md-filled-tonal-icon-button-icon-size: 26px;
+    --md-filled-tonal-icon-button-hover-icon-color: var(--text);
+    --md-filled-tonal-icon-button-hover-state-layer-color: var(--text);
+    --md-filled-tonal-icon-button-hover-state-layer-opacity: .12;
+    --md-filled-tonal-icon-button-focus-icon-color: var(--text);
+    --md-filled-tonal-icon-button-pressed-icon-color: var(--text);
+    --md-filled-tonal-icon-button-pressed-state-layer-color: var(--text);
+    --md-filled-tonal-icon-button-selected-container-color: var(--text);
+    --md-filled-tonal-icon-button-selected-icon-color: var(--bg);
+    flex: 0 0 auto;
+  }
+  md-filled-tonal-icon-button.tool svg {
+    width: 26px;
+    height: 26px;
+    display: block;
+  }
+  md-filled-tonal-icon-button.tool.on {
+    --md-filled-tonal-icon-button-container-color: var(--text);
+    --md-filled-tonal-icon-button-icon-color: var(--bg);
+    --md-filled-tonal-icon-button-hover-icon-color: var(--bg);
+    --md-filled-tonal-icon-button-focus-icon-color: var(--bg);
+    --md-filled-tonal-icon-button-pressed-icon-color: var(--bg);
+    --md-filled-tonal-icon-button-hover-state-layer-color: var(--bg);
+    --md-filled-tonal-icon-button-pressed-state-layer-color: var(--bg);
+    --md-filled-tonal-icon-button-selected-container-color: var(--text);
+    --md-filled-tonal-icon-button-selected-icon-color: var(--bg);
+  }
+  md-filled-tonal-icon-button.tool.rec {
+    --md-filled-tonal-icon-button-container-color: #3a3a3a;
+    --md-filled-tonal-icon-button-icon-color: var(--text);
+  }
+  .tool-sep { width: 1px; height: 30px; background: var(--line-strong); margin: 0 6px; }
 
-  .toolbar button {
-    display: inline-flex;
+  /* ---- 底部状态条 ---- */
+  footer {
+    display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 7px 12px;
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    background: #161b22;
-    color: var(--text);
-    font-family: inherit;
-    font-size: 12px;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background .15s, border-color .15s, color .15s;
+    gap: 30px;
+    min-height: 54px;
+    padding: 10px 26px;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .toolbar button:hover  { background: #1e2631; border-color: #313c49; }
-  .toolbar button:active { transform: translateY(1px); }
-  .toolbar button svg {
-    width: 14px; height: 14px;
-    flex: none;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .foot-item { display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; cursor: default; }
+  .foot-item i { font-style: normal; font-size: 14px; font-weight: 700; color: var(--faint); }
+  .foot-item b, .foot-item span { font-family: var(--sans); font-size: 17px; font-weight: 800; color: var(--text); }
+  .foot-item.good b { color: var(--text); }
+  .foot-item.warn b { color: var(--muted); }
+  .foot-item.bad b { color: var(--faint); text-decoration: underline; text-underline-offset: 3px; }
+  .foot-right { margin-left: auto; }
+
+  /* ---- 详情对话框 ---- */
+  md-dialog {
+    --md-dialog-container-color: var(--panel);
+    --md-dialog-container-shape: 22px;
+    --md-dialog-headline-color: var(--text);
+    --md-dialog-headline-font: var(--sans);
+    --md-dialog-headline-size: 24px;
+    --md-dialog-headline-weight: 800;
+    --md-dialog-supporting-text-color: var(--muted);
+    --md-dialog-supporting-text-font: var(--sans);
+    --md-dialog-supporting-text-size: 16px;
+    max-width: min(720px, calc(100vw - 36px));
+    max-height: 86vh;
+    border: 1px solid var(--line-strong);
+  }
+  md-dialog h3 {
+    margin-top: 18px;
+    font: 800 15px/1.3 var(--sans);
+    letter-spacing: .03em;
+    color: var(--muted);
+  }
+  md-dialog pre {
+    margin-top: 8px;
+    padding: 14px;
+    max-height: 28vh;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #0d0d0d;
+    font: 600 14px/1.55 ui-monospace, Consolas, monospace;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  md-filled-button.close-btn {
+    --md-filled-button-container-color: var(--text);
+    --md-filled-button-label-text-color: var(--accent-ink);
+    --md-filled-button-label-text-font: var(--sans);
+    --md-filled-button-label-text-size: 17px;
+    --md-filled-button-label-text-weight: 800;
+    --md-filled-button-container-height: 46px;
+    --md-filled-button-container-shape: 999px;
+    --md-filled-button-leading-space: 24px;
+    --md-filled-button-trailing-space: 24px;
   }
 
-  /* 开关类按钮必须有明确状态：只靠"点了画面没变化"分不清是关掉了还是没生效 */
-  .toolbar button.on {
-    background: rgba(63, 185, 80, .15);
-    border-color: rgba(63, 185, 80, .55);
-    color: var(--accent);
+  /* ---- 调参面板 ---- */
+  .tune {
+    position: absolute;
+    right: 18px;
+    bottom: 94px;
+    z-index: 8;
+    width: min(340px, calc(100% - 36px));
+    max-height: 52vh;
+    overflow: auto;
+    padding: 22px;
+    border: 1px solid var(--line-strong);
+    border-radius: 22px;
+    background: rgba(20, 20, 20, .97);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, .55);
+    display: none;
   }
-  .toolbar button.rec {
-    background: rgba(248, 81, 73, .16);
-    border-color: rgba(248, 81, 73, .6);
-    color: var(--bad);
+  .tune.show { display: block; }
+  /* 调参面板属于摄像头视图：切到 IMU 时无论之前开没开都不能浮在上面 */
+  body.imu-mode .tune { display: none; }
+  .tune h2 {
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: .01em;
+    color: var(--text);
   }
-  .toolbar button.rec svg { animation: blink 1.2s infinite; }
-  @keyframes blink { 50% { opacity: .2; } }
-  /* 录制按钮的文字在"录制"和"00:12"之间切换，不定宽会带着整条工具条左右抖 */
-  #tb-rec span { display: inline-block; min-width: 3.4em; text-align: left; }
+  .tune .row { margin-top: 16px; }
+  .tune .row .top {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .tune .row b { color: var(--text); font-weight: 800; }
+  .tune input[type=range] {
+    width: 100%;
+    margin-top: 8px;
+    accent-color: var(--text);
+    height: 28px;
+  }
+  .tune .err { color: var(--text); font-size: 15px; font-weight: 600; word-break: break-all; }
+  .tune-shot {
+    display: block;
+    margin-top: 18px;
+    padding: 12px 18px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text);
+    text-decoration: none;
+    transition: background .15s, color .15s;
+  }
+  .tune-shot:hover { background: var(--text); color: var(--accent-ink); }
 
-  /* 操作反馈：截图存了没有、录像多长，不弹提示等于让用户猜 */
   #toast {
     position: absolute;
     left: 50%;
-    bottom: 74px;
-    transform: translate(-50%, 8px);
-    padding: 8px 14px;
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    background: rgba(20, 26, 34, .94);
-    color: var(--text);
-    font-size: 12px;
+    bottom: 96px;
+    z-index: 30;
+    transform: translate(-50%, 10px);
+    max-width: calc(100% - 40px);
+    padding: 14px 26px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--text);
+    color: var(--accent-ink);
+    font-size: 17px;
+    font-weight: 800;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     opacity: 0;
     pointer-events: none;
-    transition: opacity .2s, transform .2s;
-    z-index: 7;
+    transition: opacity .18s, transform .18s;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
   }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
-  #toast.bad  { border-color: rgba(248, 81, 73, .6); color: #ffb3ae; }
+  #toast.bad { background: #262626; color: var(--text); border-color: var(--line-strong); }
 
-  footer {
+  /* ---- IMU 姿态视图 ---- */
+  #imu-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 30px;
+    background: var(--bg);
+  }
+  .imu-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(28px, 5vw, 76px);
+    width: 100%;
+    max-width: 1240px;
+    height: 100%;
+    min-height: 0;
+  }
+  .imu-visual {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    max-height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #imu-canvas {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+    aspect-ratio: 4 / 3;
+    border: 1px solid var(--line);
+    border-radius: 26px;
+    background: #0b0b0b;
+  }
+  .imu-side {
+    flex: 0 0 370px;
+    min-height: 0;
+    max-height: 100%;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .imu-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .imu-title { font-size: 28px; font-weight: 800; letter-spacing: .01em; }
+  .imu-state {
     padding: 8px 18px;
-    border-top: 1px solid var(--line);
-    font-size: 11px;
-    color: var(--muted);
-    flex-wrap: wrap;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--panel);
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  #imu-status.bad { color: var(--muted); }
+
+  .imu-angles { display: flex; flex-direction: column; }
+  .imu-angle {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: baseline;
+    gap: 8px;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
   }
-  footer kbd {
-    padding: 1px 5px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: #161b22;
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 10px;
+  .imu-angle span {
+    font-size: 19px;
+    font-weight: 800;
+    color: var(--muted);
+    letter-spacing: .01em;
+  }
+  .imu-angle b {
+    font-family: var(--sans);
+    font-size: 50px;
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: -.01em;
     color: var(--text);
   }
-  footer .status { display: flex; gap: 12px; flex-wrap: wrap; }
-  footer .status span b {
-    color: var(--text);
+  .imu-angle i {
+    font-style: normal;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .imu-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 30px;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 17px;
     font-weight: 600;
-    font-family: ui-monospace, Consolas, monospace;
-    display: inline-block;
-    text-align: right;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
-  /* 底栏同理：收发帧数一直在涨，不给占位就会把后面的项推来推去 */
-  #f-frames { min-width: 12ch; }
-  #f-sdrop  { min-width: 5ch; }
-  #f-uptime { min-width: 7ch; }
-  #f-topic  { min-width: 22ch; text-align: left; }
-  #f-det    { min-width: 5ch; }
-  footer .status .bad b { color: var(--bad); }
-  footer .status .warn b { color: var(--warn); }
-  footer .status .good b { color: var(--accent); }
+  .imu-meta b { font-size: 21px; font-weight: 800; color: var(--text); }
+  .imu-acc {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 17px;
+    font-variant-numeric: tabular-nums;
+  }
+  .acc-row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+  .acc-label { font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .acc-label em { font-style: normal; font-size: 14px; color: var(--faint); margin-left: 3px; }
+  .acc-val { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .acc-val b { font-size: 19px; font-weight: 800; color: var(--text); }
+  .acc-val i { font-style: normal; color: var(--faint); font-weight: 600; }
 
-  @media (max-width: 860px) {
-    .brand span.sub { display: none; }
-    header { padding: 8px 12px; }
-    footer .status span.opt { display: none; }
-    .toolbar { gap: 6px; padding: 6px; bottom: 10px; }
-    .toolbar button { padding: 6px 9px; font-size: 11px; }
-    .details { bottom: 66px; }
-    .tune { width: calc(100% - 28px); bottom: 66px; }
+  @media (max-width: 900px) {
+    header {
+      flex-wrap: wrap;
+      min-height: 0;
+      padding: 14px 16px;
+      gap: 12px 16px;
+    }
+    header h1 { font-size: 22px; }
+    .brand { order: 1; }
+    md-tabs.mode-tabs { order: 2; min-width: 0; margin-left: auto; }
+    .metrics { order: 3; width: 100%; justify-content: space-between; margin-left: 0; }
+    .metric { flex: 1; min-width: 0; padding: 2px 12px; align-items: flex-start; }
+    .metric:first-child { padding-left: 0; border-left: 0; }
+    .metric-val b { font-size: 26px; }
+    footer { flex-wrap: wrap; gap: 8px 20px; padding: 12px 16px; }
+    .foot-right { margin-left: 0; }
+    #imu-panel { padding: 16px; overflow: auto; }
+    .imu-wrap {
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 20px;
+      height: auto;
+      min-height: 100%;
+    }
+    .imu-visual { flex: 0 0 auto; width: 100%; height: auto; max-height: none; }
+    #imu-canvas { width: 100%; height: min(38vh, 360px); max-height: none; aspect-ratio: auto; }
+    .imu-side { flex: 0 0 auto; width: 100%; max-width: 560px; max-height: none; overflow: visible; }
+    .imu-title { font-size: 24px; }
+    .imu-angle { padding: 14px 0; }
+    .imu-angle b { font-size: 40px; }
+    .toolbar { bottom: 14px; }
+    md-filled-tonal-icon-button.tool {
+      --md-filled-tonal-icon-button-container-width: 48px;
+      --md-filled-tonal-icon-button-container-height: 48px;
+      --md-filled-tonal-icon-button-icon-size: 24px;
+    }
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.live .live-dot { animation: none; }
+    *, *::before, *::after { transition-duration: .01ms !important; }
+  }
+
+  body.embed header, body.embed footer { display: none !important; }
+  body.embed .app { grid-template-rows: minmax(0, 1fr); }
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).has("embed")) document.body.classList.add("embed");</script>
+
 <div class="app">
   <header>
     <div class="brand">
-      <span class="dot" id="dot"></span>
-      <h1>USB 摄像头 · 实时画面</h1>
-      <span class="sub" id="res">--</span>
+      <h1>远程画面</h1>
+      <span class="live-dot" id="dot" data-tip="连接状态：亮起表示实时画面在线" tabindex="0"></span>
     </div>
-    <div class="stats">
-      <div class="chip"><label>渲染</label><b id="s-fps">--</b>fps</div>
-      <div class="chip"><label>端到端</label><b id="s-lat">--</b>ms</div>
-      <div class="chip"><label>码率</label><b id="s-rate">--</b>Mbps</div>
-      <div class="chip"><label>帧</label><b id="s-size">--</b>KB</div>
-      <div class="chip" id="c-sharp"><label>清晰度</label><b id="s-sharp">--</b><i id="s-verdict"></i></div>
-      <div class="chip" id="c-infer"><label>推理</label><b id="s-infer">--</b>ms</div>
-      <div class="chip" id="c-obj"><label>目标</label><b id="s-obj">--</b></div>
-      <div class="chip" id="c-drop"><label>丢帧</label><b id="s-drop">0</b></div>
+
+    <md-tabs class="mode-tabs" aria-label="视图切换">
+      <md-primary-tab id="tab-camera" active role="tab" aria-selected="true">摄像头</md-primary-tab>
+      <md-primary-tab id="tab-imu" role="tab" aria-selected="false">IMU</md-primary-tab>
+    </md-tabs>
+
+    <div class="metrics" id="metrics" aria-label="链路指标">
+      <div class="metric" data-tip="最近一秒实际显示的画面帧数" tabindex="0">
+        <span class="metric-label">帧率</span>
+        <span class="metric-val"><b id="s-fps">--</b><i>fps</i></span>
+      </div>
+      <div class="metric" data-tip="最近一秒实际收到的数据量折算码率" tabindex="0">
+        <span class="metric-label">码率</span>
+        <span class="metric-val"><b id="s-rate">--</b><i>Mbps</i></span>
+      </div>
+      <div class="metric" data-tip="采集时间戳到网页节点收到帧的延迟，不含推理等待、转发与浏览器解码" tabindex="0">
+        <span class="metric-label">入站延迟</span>
+        <span class="metric-val"><b id="s-lat">--</b><i>ms</i></span>
+      </div>
     </div>
   </header>
 
   <main id="stage">
     <canvas id="view" width="960" height="540"></canvas>
+    <div class="stage-frame" aria-hidden="true"><i></i><i></i></div>
+
     <div class="overlay" id="overlay">
+      <md-circular-progress indeterminate class="spin" aria-label="加载中"></md-circular-progress>
       <div class="big">等待摄像头画面</div>
       <div id="ov-sub">正在连接采集节点…</div>
     </div>
-    <div class="details" id="details">
-      <div class="sec">
-        <h2>当前帧 header</h2>
-        <pre id="d-header">--</pre>
-      </div>
-      <div class="sec">
-        <h2>/health（服务端）</h2>
-        <pre id="d-health">--</pre>
-      </div>
-    </div>
 
-    <div class="tune" id="tune">
+    <div class="tune" id="tune" aria-label="摄像头控件">
       <h2>摄像头控件</h2>
       <div id="tune-list">正在读取…</div>
-      <div class="row" style="margin-top:12px">
-        <a href="/snapshot.jpg?box=1" target="_blank" rel="noopener">服务端截图（带检测框）</a>
+      <a class="tune-shot" href="/snapshot.jpg?box=1" target="_blank" rel="noopener">服务端截图（带检测框）</a>
+    </div>
+
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="画面工具">
+      <md-filled-tonal-icon-button class="tool" id="tb-full" data-tip="全屏（F）" aria-label="全屏">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+      </md-filled-tonal-icon-button>
+      <md-filled-tonal-icon-button class="tool" id="tb-boxes" data-tip="检测框开关（B）" aria-label="检测框">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5v14h18V5H3zm16 12H5V7h14v10z"/></svg>
+      </md-filled-tonal-icon-button>
+      <md-filled-tonal-icon-button class="tool" id="tb-info" data-tip="链路详情（I）" aria-label="详情">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 7h2v2h-2V7zm0 4h2v6h-2v-6zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>
+      </md-filled-tonal-icon-button>
+      <md-filled-tonal-icon-button class="tool" id="tb-tune" data-tip="摄像头调参（T）" aria-label="调参">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+      </md-filled-tonal-icon-button>
+      <span class="tool-sep" aria-hidden="true"></span>
+      <md-filled-tonal-icon-button class="tool" id="tb-shot" data-tip="保存当前画面为 PNG 截图" aria-label="截图">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.65 0-3 1.35-3 3s1.35 3 3 3 3-1.35 3-3-1.35-3-3-3z"/></svg>
+      </md-filled-tonal-icon-button>
+      <md-filled-tonal-icon-button class="tool" id="tb-rec" data-tip="录制视频（App 内可用）" aria-label="录制">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>
+      </md-filled-tonal-icon-button>
+    </div>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+
+    <section id="imu-panel" hidden aria-label="IMU 姿态">
+      <div class="imu-wrap">
+        <div class="imu-visual">
+          <canvas id="imu-canvas" width="800" height="600"></canvas>
+        </div>
+        <aside class="imu-side">
+          <div class="imu-head">
+            <div class="imu-title" data-tip="MPU-6050 · GY-521 · I²C-1 · 0x68" tabindex="0">MPU-6050</div>
+            <div class="imu-state"><b id="imu-status">未连接</b></div>
+          </div>
+          <div class="imu-angles">
+            <div class="imu-angle" data-tip="绕 Z 轴的横滚角（相对校准姿态）" tabindex="0"><span>Roll</span><b id="imu-roll">--</b><i>°</i></div>
+            <div class="imu-angle" data-tip="绕 X 轴的俯仰角（相对校准姿态）" tabindex="0"><span>Pitch</span><b id="imu-pitch">--</b><i>°</i></div>
+            <div class="imu-angle" data-tip="无磁力计，Yaw 由陀螺积分近似" tabindex="0"><span>Yaw</span><b id="imu-yaw">--</b><i>°</i></div>
+          </div>
+          <div class="imu-meta">
+            <span data-tip="IMU 采样与推送频率" tabindex="0">采样 <b id="imu-rate">--</b> Hz</span>
+            <span data-tip="MPU-6050 芯片温度" tabindex="0">温度 <b id="imu-temp">--</b> °C</span>
+          </div>
+          <div class="imu-acc">
+            <div class="acc-row" data-tip="三轴角速度 X / Y / Z" tabindex="0"><span class="acc-label">角速度 <em>°/s</em></span><span class="acc-val"><b id="imu-gx">--</b><i>/</i><b id="imu-gy">--</b><i>/</i><b id="imu-gz">--</b></span></div>
+            <div class="acc-row" data-tip="三轴加速度 X / Y / Z" tabindex="0"><span class="acc-label">加速度 <em>m/s²</em></span><span class="acc-val"><b id="imu-ax">--</b><i>/</i><b id="imu-ay">--</b><i>/</i><b id="imu-az">--</b></span></div>
+          </div>
+        </aside>
       </div>
-    </div>
-
-    <div class="toolbar" id="toolbar">
-      <button type="button" id="tb-full" title="全屏（也可以直接点画面，Esc 退出）">
-        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-        <span>全屏</span>
-      </button>
-      <button type="button" id="tb-boxes" title="显示/隐藏检测框">
-        <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 9h6v6H9z"/></svg>
-        <span>检测框</span>
-      </button>
-      <button type="button" id="tb-info" title="原始帧头与 /health">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 11v5.2M12 7.9v.1"/></svg>
-        <span>详情</span>
-      </button>
-      <button type="button" id="tb-tune" title="曝光 / 增益等摄像头控件，拖动即时生效">
-        <svg viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2.1"/><circle cx="9" cy="16" r="2.1"/></svg>
-        <span>调参</span>
-      </button>
-      <button type="button" id="tb-shot" title="把当前画面存成 PNG（含检测框）">
-        <svg viewBox="0 0 24 24"><path d="M4 8.5h3.2L8.8 6h6.4l1.6 2.5H20v9.5H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
-        <span>截图</span>
-      </button>
-      <button type="button" id="tb-rec" title="开始/停止录制，存成 webm">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/></svg>
-        <span>录制</span>
-      </button>
-    </div>
-
-    <div id="toast"></div>
+    </section>
   </main>
 
-  <footer>
-    <span id="hint">点画面全屏 · 底部工具条：检测框 / 详情 / 调参 / 截图 / 录制（快捷键 <kbd>F</kbd><kbd>B</kbd><kbd>I</kbd><kbd>T</kbd> 仍可用）</span>
-    <div class="status">
-      <span class="opt">话题 <b id="f-topic">--</b></span>
-      <span class="opt">检测器 <b id="f-det">--</b></span>
-      <span>收/发 <b id="f-frames">--</b></span>
-      <span>服务端丢弃 <b id="f-sdrop">--</b></span>
-      <span>连接 <b id="f-uptime">--</b></span>
-      <span class="opt">协议 <b>[4B][JSON][JPEG]</b></span>
-    </div>
+  <footer id="foot">
+    <span class="foot-item" data-tip="累计收到 / 推送到网页的帧数" tabindex="0"><i>帧数</i><b id="f-frames">--</b></span>
+    <span class="foot-item" data-tip="网页会话持续时长" tabindex="0"><i>连接</i><b id="f-uptime">--</b></span>
+    <span class="foot-item" id="foot-det" data-tip="YOLOv8n 检测器状态；失败时悬停查看原因" tabindex="0"><i>检测</i><b id="f-det">--</b></span>
+    <span class="foot-item foot-right" data-tip="当前画面分辨率" tabindex="0"><i>分辨率</i><span id="res">--</span></span>
   </footer>
 </div>
 
-<script>
+<!-- JS 仍需要这些字段，但不显示 -->
+<div id="hidden-metrics" hidden>
+  <div id="c-sharp"><b id="s-sharp">--</b><i id="s-verdict"></i></div>
+  <div id="c-infer"><b id="s-infer">--</b></div>
+  <div id="c-obj"><b id="s-obj">--</b></div>
+  <div id="c-drop"><b id="s-drop">0</b></div>
+  <span id="s-size">--</span>
+  <span><b id="f-topic">--</b></span>
+  <span><b id="f-sdrop">--</b></span>
+</div>
+
+<md-dialog id="details">
+  <div slot="headline">链路详情</div>
+  <div slot="content">
+    <h3>当前帧 header</h3>
+    <pre id="d-header">--</pre>
+    <h3>/health（服务端）</h3>
+    <pre id="d-health">--</pre>
+  </div>
+  <div slot="actions">
+    <md-filled-button class="close-btn" type="button" onclick="document.getElementById('details').close()">关闭</md-filled-button>
+  </div>
+</md-dialog>
+
+<script type="module" src="vendor/material-web.js?v=4"></script>
+
+<script type="module">
 (() => {
   'use strict';
 
   const canvas = document.getElementById('view');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
   const overlay = document.getElementById('overlay');
   const ovBig = overlay.querySelector('.big');
   const ovSub = document.getElementById('ov-sub');
@@ -529,6 +855,8 @@
 
   let ws = null;
   let retry = 600;
+  let mode = 'camera';     // 'camera' | 'imu'
+  let paused = false;      // 切到 IMU 时暂停画面 WS（切回来再连）
   let decoding = false;
   let dropped = 0;
   let showBoxes = true;
@@ -540,6 +868,18 @@
   let noDetHintUntil = 0;     // 点了"检测框"但服务端没开检测时，短暂在画面上提示
   let connectedAt = 0;
   let bytesWindow = [];    // {t, bytes}，算码率用
+
+  // 视频按可用区域等比放大/缩小：低带宽模式收到 640x360 也要铺满画面区，
+  // 不能按 canvas 固有像素尺寸缩在中间。
+  function fitView() {
+    if (!canvas.width || !canvas.height) return;
+    const bw = stage.clientWidth;
+    const bh = stage.clientHeight;
+    if (!bw || !bh) return;
+    const k = Math.min(bw / canvas.width, bh / canvas.height);
+    canvas.style.width = Math.max(1, Math.round(canvas.width * k)) + 'px';
+    canvas.style.height = Math.max(1, Math.round(canvas.height * k)) + 'px';
+  }
 
   // ---- 清晰度（Laplacian 方差）----------------------------------------
   // 和 scripts/wsl/11_focus_check.py 用同一个指标、同一种取样（中心 50%、原分辨率），
@@ -602,23 +942,36 @@
     return ['合焦', 'good'];
   }
 
-  // 每个类别一个稳定颜色：同一个 id 每次刷新都是同一个色，便于肉眼跟踪
+  // 黑白色系：按类别给不同亮度的灰，既能区分又保持界面统一
   function colorOf(cls) {
-    const hue = (cls * 47 + 15) % 360;
-    return `hsl(${hue} 88% 62%)`;
+    const grays = [98, 86, 74, 64, 54];
+    return `hsl(0 0% ${grays[Math.abs(cls | 0) % grays.length]}%)`;
   }
 
   function setConnected(on, message) {
-    dot.classList.toggle('on', on);
+    document.body.classList.toggle('live', on);
     if (!on && message) ovSub.textContent = message;
   }
 
+  function isLanHost() {
+    const h = location.hostname
+      || ((location.host || '').split(':')[0] || '');
+    return h === 'localhost' || h === '::1' || h === '[::1]'
+      || h.endsWith('.local') || /^127\./.test(h) || /^10\./.test(h)
+      || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+  }
+
   function connect() {
+    if (paused) return;
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    ws = new WebSocket(proto + location.host + '/ws');
+    // 私网直连全速；公网页面（经 frp）用低带宽模式，否则云服务器 1Mbps 会被
+    // 原始 720p 流灌满，画面和 /health 一起排队卡顿。
+    const wsPath = isLanHost() ? '/ws?lan=1' : '/ws?mode=low';
+    ws = new WebSocket(proto + location.host + wsPath);
     ws.binaryType = 'arraybuffer';
 
     ws.onopen = () => {
+      if (paused) return;
       retry = 600;
       connectedAt = performance.now();
       setConnected(true);
@@ -626,6 +979,7 @@
     };
 
     ws.onclose = () => {
+      if (paused) return;
       setConnected(false, '连接断开，正在重连…');
       setTimeout(connect, retry);
       retry = Math.min(retry * 1.6, 3000);
@@ -637,6 +991,7 @@
   }
 
   async function onFrame(buffer) {
+    if (paused) return;
     // 上一帧还在解码就直接丢——视频流里旧帧没有价值，堆着只会涨延迟
     if (decoding) { dropped++; el.drop.textContent = dropped; return; }
     decoding = true;
@@ -652,6 +1007,7 @@
       if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
         canvas.width = bitmap.width;
         canvas.height = bitmap.height;
+        fitView();
       }
 
       // 画图用原分辨率，框的坐标也是原图坐标系，两者天然对齐
@@ -689,7 +1045,7 @@
     const pad = Math.round(fs * 0.35);
 
     ctx.lineWidth = lw;
-    ctx.font = `600 ${fs}px ui-monospace, Consolas, monospace`;
+    ctx.font = `800 ${fs}px Nunito, "Noto Sans SC", sans-serif`;
     ctx.textBaseline = 'top';
 
     for (const d of dets) {
@@ -717,14 +1073,14 @@
     const fs = Math.max(12, Math.round(canvas.width * 0.016));
     const text = '服务端未启用检测';
     const pad = Math.round(fs * 0.5);
-    ctx.font = `600 ${fs}px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.font = `800 ${fs}px Nunito, "Noto Sans SC", sans-serif`;
     ctx.textBaseline = 'top';
     const tw = ctx.measureText(text).width;
     const x = canvas.width - tw - pad * 2 - 14;
     const y = 14;
-    ctx.fillStyle = 'rgba(8,10,14,.72)';
+    ctx.fillStyle = 'rgba(10,10,10,.82)';
     ctx.fillRect(x, y, tw + pad * 2, fs + pad * 2);
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = '#f5f5f5';
     ctx.fillText(text, x + pad, y + pad);
   }
 
@@ -786,16 +1142,29 @@
         + '（与 11_focus_check.py 同口径）';
     }
 
-    if (details.classList.contains('show')) {
+    if (details.open) {
       el.dHeader.textContent = JSON.stringify(header, null, 1);
     }
   }
 
+  function setDetState(cls) {
+    const p = el.fDet.parentElement;
+    if (!p) return;
+    p.classList.remove('good', 'warn', 'bad');
+    if (cls) p.classList.add(cls);
+  }
+
   // ---- /health 轮询：拿服务端视角的收/发帧与检测器状态 ----------------
+  let healthFails = 0;
+
   async function pollHealth() {
+    const ac = new AbortController();
+    const to = setTimeout(() => ac.abort(), 5000);
     try {
-      const r = await fetch('/health', { cache: 'no-store' });
+      const r = await fetch('/health', { cache: 'no-store', signal: ac.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       const h = await r.json();
+      healthFails = 0;
       lastHealth = h;
       el.fTopic.textContent = h.topic || '--';
       el.fFrames.textContent = `${h.frames_in}/${h.frames_out}`;
@@ -808,12 +1177,17 @@
 
       if (h.detector_error) {
         el.fDet.textContent = '错误';
-        el.fDet.parentElement.className = 'bad';
-        el.fDet.title = h.detector_error;
+        setDetState('bad');
+        if (el.fDet.parentElement && el.fDet.parentElement.setAttribute) {
+          el.fDet.parentElement.setAttribute('data-tip', '检测器错误：' + h.detector_error);
+        }
       } else {
         el.fDet.textContent = h.detector ? '已启用' : '未启用';
-        // 未启用用黄色而不是默认灰：灰度太容易被忽略，用户会以为"框点了没反应"
-        el.fDet.parentElement.className = h.detector ? 'good' : 'warn';
+        if (el.fDet.parentElement && el.fDet.parentElement.setAttribute) {
+          el.fDet.parentElement.setAttribute('data-tip',
+            h.detector ? 'YOLOv8n 检测器已加载' : '检测器未加载：只预览画面，不画检测框');
+        }
+        setDetState(h.detector ? 'good' : 'warn');
       }
 
       if (connectedAt) {
@@ -823,13 +1197,19 @@
           : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
       }
 
-      if (details.classList.contains('show')) {
+      if (details.open) {
         el.dHealth.textContent = JSON.stringify(h, null, 1);
       }
     } catch (e) {
-      el.fFrames.textContent = '--';
-      el.fDet.textContent = '断开';
-      el.fDet.parentElement.className = 'bad';
+      // 公网中继偶尔回 503/断流：连续 3 次（约 6 秒）失败才判定断开，避免闪红
+      healthFails += 1;
+      if (healthFails >= 3) {
+        el.fFrames.textContent = '--';
+        el.fDet.textContent = '断开';
+        setDetState('bad');
+      }
+    } finally {
+      clearTimeout(to);
     }
   }
 
@@ -875,6 +1255,30 @@
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
+  // App 的 WebView 里 blob: 下载不会触发系统下载，改走原生桥接落盘。
+  // 桌面浏览器没有这个对象，行为完全不变。
+  const captureBridge = window.RemoteViewCapture || null;
+
+  function blobToBase64(blob) {
+    if (blob.arrayBuffer) {
+      return blob.arrayBuffer().then((buf) => {
+        const bytes = new Uint8Array(buf);
+        const CHUNK = 8192;   // 一次 apply 的元素数，超过会栈溢出
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += CHUNK) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+        }
+        return btoa(bin);
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+      fr.onerror = () => reject(fr.error || new Error('FileReader 失败'));
+      fr.readAsDataURL(blob);
+    });
+  }
+
   function toggleBoxes() {
     showBoxes = !showBoxes;
     tb.boxes.classList.toggle('on', showBoxes);
@@ -895,9 +1299,11 @@
   }
 
   function toggleDetails() {
-    details.classList.toggle('show');
-    if (details.classList.contains('show') && lastHeader) {
-      el.dHeader.textContent = JSON.stringify(lastHeader, null, 1);
+    if (details.open) {
+      details.close();
+    } else {
+      if (lastHeader) el.dHeader.textContent = JSON.stringify(lastHeader, null, 1);
+      details.show();
     }
   }
 
@@ -966,71 +1372,103 @@
   }
 
   function toggleTune() {
+    if (mode !== 'camera') return;   // IMU 视图没有摄像头调参
     tune.classList.toggle('show');
     if (tune.classList.contains('show')) loadControls();
   }
 
   function screenshot() {
     if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
-    // 截图取的是画布本身，所以检测框会一起被存下来（和眼睛看到的一致）
-    canvas.toBlob((blob) => {
-      if (!blob) { toast('截图失败', true); return; }
-      saveBlob(blob, `cam_${stamp()}.png`);
-      toast(`已保存截图 ${(blob.size / 1024).toFixed(0)}KB`);
-    }, 'image/png');
+    // 用同步的 toDataURL：这台 WebView 上 canvas.toBlob 的回调不触发，
+    // 点了按钮等于没反应；toDataURL 直接返回 data URL，不依赖异步回调。
+    let dataUrl;
+    try {
+      dataUrl = canvas.toDataURL('image/png');
+    } catch (e) {
+      toast('截图失败：' + e.message, true);
+      return;
+    }
+    const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const name = `远程画面_${stamp()}.png`;
+    const size = Math.round(b64.length * 3 / 4 / 1024);
+    if (!captureBridge) {
+      const a = document.createElement('a');
+      a.href = dataUrl; a.download = name; a.click();
+      toast(`已下载截图 ${size}KB`);
+      return;
+    }
+    const ok = captureBridge.saveSnapshot(name, b64);
+    toast(ok ? `截图已存到 远程画面/（${size}KB）` : '截图保存失败', !ok);
   }
 
-  // ---- 录制：画布 captureStream + MediaRecorder，存 webm ----------------
-  let rec = null;
-  let recChunks = [];
+  // ---- 录制：定时抓 JPEG 帧交原生 MediaCodec 编码 --------------------
+  // 说明：这台设备的 WebView 里 MediaRecorder 状态是 recording、captureStream 也有
+  // track，但 ondataavailable 永远不触发、产不出分片，所以不用它。
+  // 改为每 150ms 从 canvas 抓一帧 JPEG，经桥接送去原生端编码成 MP4。
+  let videoId = '';
+  let frameTimer = 0;
   let recStartAt = 0;
   let recTick = 0;
+  let sending = false;   // 上一帧还在过桥时跳过，避免堆积
 
   function recLabel(text) {
-    tb.rec.querySelector('span').textContent = text;
+    tb.rec.setAttribute('aria-label', text);
+    tb.rec.setAttribute('data-tip', text);
+  }
+
+  function grabFrame() {
+    if (!videoId || sending) return;
+    sending = true;
+    try {
+      // 抓的是 canvas 本身（含检测框），缩到 640 宽省带宽，编码端会再对齐
+      const w = Math.min(640, canvas.width);
+      const h = Math.round(canvas.height * w / canvas.width);
+      const tmp = document.createElement('canvas');
+      tmp.width = w; tmp.height = h;
+      tmp.getContext('2d').drawImage(canvas, 0, 0, w, h);
+      const data = tmp.toDataURL('image/jpeg', 0.72);
+      const b64 = data.slice(data.indexOf(',') + 1);
+      const id = videoId;
+      if (!captureBridge.appendFrame(id, b64)) {
+        toast('录像帧写入失败', true);
+      }
+    } catch (err) {
+      toast('抓帧失败：' + err.message, true);
+    } finally {
+      sending = false;
+    }
   }
 
   function toggleRecord() {
-    if (rec && rec.state !== 'inactive') { rec.stop(); return; }
-
-    if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
-    if (typeof canvas.captureStream !== 'function' || !window.MediaRecorder) {
-      toast('这个浏览器不支持画布录制，换 Chrome/Edge', true);
-      return;
-    }
-    // vp9 比 vp8 省一半体积，Safari 只认裸 webm，按优先级挑第一个能用的
-    const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-      .find((m) => MediaRecorder.isTypeSupported(m));
-    if (!mime) { toast('浏览器不支持 webm 编码', true); return; }
-
-    const stream = canvas.captureStream(30);
-    recChunks = [];
-    try {
-      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
-    } catch (err) {
-      stream.getTracks().forEach((t) => t.stop());
-      toast('录制启动失败：' + err.message, true);
-      return;
-    }
-
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
-    rec.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
+    if (videoId) {
+      // 停止：先关定时器，最后一帧发完再收尾
+      clearInterval(frameTimer); frameTimer = 0;
       if (recTick) { clearInterval(recTick); recTick = 0; }
-      const blob = new Blob(recChunks, { type: mime.split(';')[0] });
-      rec = null;
-      recChunks = [];
+      const id = videoId;
+      videoId = '';
       tb.rec.classList.remove('rec');
       recLabel('录制');
-      if (blob.size) {
-        saveBlob(blob, `cam_${stamp()}.webm`);
-        toast(`已保存录像 ${(blob.size / 1048576).toFixed(1)}MB`);
-      } else {
-        toast('没录到内容', true);
-      }
-    };
+      const ok = captureBridge.endVideo(id);
+      toast(ok ? '录像已存到 远程画面/（MP4）' : '录像保存失败', !ok);
+      return;
+    }
 
-    rec.start(1000);            // 每秒切一片，中途崩溃最多丢 1 秒
+    if (!lastFrameAt) { toast('还没有画面，等第一帧', true); return; }
+    if (!captureBridge) {
+      toast('当前浏览器不支持录像，请用 App 打开', true);
+      return;
+    }
+
+    const w = Math.min(640, canvas.width);
+    const h = Math.round(canvas.height * w / canvas.width);
+    videoId = captureBridge.beginVideo(`远程画面_${stamp()}.mp4`, w, h);
+    if (!videoId) {
+      toast('录制启动失败：桥接未放行', true);
+      return;
+    }
+
+    grabFrame();
+    frameTimer = setInterval(grabFrame, 150);   // 约 6.7 fps，码率可控
     recStartAt = performance.now();
     tb.rec.classList.add('rec');
     recLabel('00:00');
@@ -1041,6 +1479,7 @@
     toast('开始录制，再点一次停止');
   }
 
+  // 截图按钮以前漏了绑定：screenshot() 定义了却没人调用，点按钮完全没反应。
   tb.full.addEventListener('click', toggleFullscreen);
   tb.boxes.addEventListener('click', toggleBoxes);
   tb.info.addEventListener('click', toggleDetails);
@@ -1059,9 +1498,9 @@
     if (k === 't') toggleTune();
   });
 
-  // 关闭页面前把录制收尾，否则最后一段停在内存里，文件永远下不下来
+  // 关闭页面前收尾：把已经抓到的帧编码成文件，别留在内存里
   window.addEventListener('beforeunload', () => {
-    if (rec && rec.state !== 'inactive') rec.stop();
+    if (videoId) { clearInterval(frameTimer); captureBridge.endVideo(videoId); videoId = ''; }
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -1072,6 +1511,428 @@
       el.drop.textContent = 0;
     }
   });
+
+  // ---- IMU 姿态视图 ----------------------------------------------------
+  // 数据来自 /ws/imu（JSON 文本帧，约 100Hz）。这里用 Canvas 2D 建了一个
+  // 简单的 3D 立方体与三轴坐标箭头（X 红 / Y 绿 / Z 蓝），随
+  // roll/pitch/yaw 实时旋转；背景只有中性灰刻度环与地平线。角度直接使用传感器输出，
+  // 不再做额外插值/平滑（后端卡尔曼已滤过，二次平滑只会加延迟）。
+  const imuPanel = document.getElementById('imu-panel');
+  const imuCanvas = document.getElementById('imu-canvas');
+  const imuCtx = imuCanvas.getContext('2d');
+  const tabCamera = document.getElementById('tab-camera');
+  const tabImu = document.getElementById('tab-imu');
+  const imuEl = {
+    roll: document.getElementById('imu-roll'),
+    pitch: document.getElementById('imu-pitch'),
+    yaw: document.getElementById('imu-yaw'),
+    status: document.getElementById('imu-status'),
+    rate: document.getElementById('imu-rate'),
+    temp: document.getElementById('imu-temp'),
+    gx: document.getElementById('imu-gx'),
+    gy: document.getElementById('imu-gy'),
+    gz: document.getElementById('imu-gz'),
+    ax: document.getElementById('imu-ax'),
+    ay: document.getElementById('imu-ay'),
+    az: document.getElementById('imu-az'),
+  };
+
+  let imuWs = null;
+  let imuRetry = 600;
+  let imuCur = null;            // 最新一帧 IMU 状态
+  let imuAge = 0;               // 最后收到 IMU 数据的时间
+  let imuPending = null;        // 还没刷到文字面板上的最新帧
+  let imuDomAt = 0;             // 上次刷新文字面板的时间
+  let imuRaf = 0;
+  const IMU_DOM_MS = 50;        // 文字面板刷新间隔（约 20Hz，避免 100Hz 写 DOM）
+
+  const IMU_RAD = Math.PI / 180;
+
+  function imuRotate(v, roll, pitch, yaw) {
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    // roll 绕 z（屏幕外法线）：左右翻
+    const x1 = v[0] * cr - v[1] * sr;
+    const y1 = v[0] * sr + v[1] * cr;
+    // pitch 绕 x（右轴）：抬头/低头
+    const y2 = y1 * cp - v[2] * sp;
+    const z2 = y1 * sp + v[2] * cp;
+    // yaw 绕 y（上轴）：左右转
+    const x3 = x1 * cy + z2 * sy;
+    const z3 = -x1 * sy + z2 * cy;
+    return [x3, y2, z3];
+  }
+
+  function wrapDiff(a, b) {
+    return ((a - b + 540) % 360) - 180;
+  }
+
+  function fmtNum(v, n) {
+    return (typeof v === 'number' && isFinite(v)) ? v.toFixed(n) : '--';
+  }
+
+  // ---- 几何体：立方体 + 突出的 X/Y/Z 三轴 ------------------------------
+  const IMU_CUBE_H = 0.86;
+  const IMU_AXIS_LEN = 2.08;
+  const IMU_AXES = [
+    { vec: [1, 0, 0], color: '#ff5a5f', label: 'X' },
+    { vec: [0, 1, 0], color: '#45d07c', label: 'Y' },
+    { vec: [0, 0, 1], color: '#4c9cff', label: 'Z' },
+  ];
+  // 顶点按 (x>0?4:0)+(y>0?2:0)+(z>0?1:0) 编号
+  const IMU_CUBE_V = (() => {
+    const h = IMU_CUBE_H, out = [];
+    for (const x of [-h, h]) for (const y of [-h, h]) for (const z of [-h, h]) {
+      out.push([x, y, z]);
+    }
+    return out;
+  })();
+  const IMU_CUBE_FACES = [
+    { idx: [4, 5, 7, 6], n: [1, 0, 0] },
+    { idx: [0, 2, 3, 1], n: [-1, 0, 0] },
+    { idx: [2, 3, 7, 6], n: [0, 1, 0] },
+    { idx: [0, 1, 5, 4], n: [0, -1, 0] },
+    { idx: [1, 3, 7, 5], n: [0, 0, 1] },
+    { idx: [0, 4, 6, 2], n: [0, 0, -1] },
+  ];
+
+  function drawImuBackdrop(c, W, H, rollDeg) {
+    const cx = W / 2, cy = H / 2;
+    c.fillStyle = '#0b0b0b';
+    c.fillRect(0, 0, W, H);
+
+    const R = Math.min(W, H) * 0.38;
+    c.lineWidth = Math.max(1, W / 620);
+    c.strokeStyle = '#1e1e1e';
+    c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = '#181818';
+    c.beginPath(); c.arc(cx, cy, R * 0.70, 0, Math.PI * 2); c.stroke();
+    for (let deg = 0; deg < 360; deg += 15) {
+      const major = deg % 45 === 0;
+      const a = deg * IMU_RAD;
+      const r1 = R * 0.70 + 3;
+      const r2 = R * 0.70 + (major ? 15 : 8);
+      c.strokeStyle = major ? '#3a3a3a' : '#242424';
+      c.beginPath();
+      c.moveTo(cx + Math.sin(a) * r1, cy - Math.cos(a) * r1);
+      c.lineTo(cx + Math.sin(a) * r2, cy - Math.cos(a) * r2);
+      c.stroke();
+    }
+
+    // 虚线地平线：只做方向参考，随 roll 反向倾斜
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(-rollDeg * IMU_RAD);
+    c.setLineDash([8 * Math.max(1, W / 800), 10 * Math.max(1, W / 800)]);
+    c.strokeStyle = '#292929';
+    c.lineWidth = Math.max(1, W / 700);
+    c.beginPath();
+    c.moveTo(-R * 1.5, 0); c.lineTo(R * 1.5, 0);
+    c.stroke();
+    c.restore();
+    c.setLineDash([]);
+  }
+
+  function drawImuGeometry(c, W, H, rollDeg, pitchDeg, yawDeg) {
+    const cx = W / 2, cy = H / 2;
+    const K = Math.min(W * 0.86, H * 1.2);
+    const D = 7.4;
+    // 基础等轴测视角：即使传感器静止（角度≈0）也能同时看到三根轴和立方体三个面
+    const r = rollDeg * IMU_RAD;
+    const p = (pitchDeg + 26) * IMU_RAD;
+    const y = (yawDeg + 38) * IMU_RAD;
+    const rot = (v) => imuRotate(v, r, p, y);
+    const proj = (rv) => {
+      const s = K / Math.max(2.4, D - rv[2]);
+      return [cx + rv[0] * s, cy - rv[1] * s];
+    };
+    const L = (() => {
+      const l = [-0.45, 0.72, 0.55];
+      const n = Math.hypot(l[0], l[1], l[2]) || 1;
+      return [l[0] / n, l[1] / n, l[2] / n];
+    })();
+
+    // 立方体：背面剔除 + 灰度明暗
+    const vertsR = IMU_CUBE_V.map(rot);
+    const vertsP = vertsR.map(proj);
+    const faces = [];
+    for (const f of IMU_CUBE_FACES) {
+      const rn = rot(f.n);
+      if (rn[2] <= 0.012) continue;
+      const z = (vertsR[f.idx[0]][2] + vertsR[f.idx[1]][2]
+        + vertsR[f.idx[2]][2] + vertsR[f.idx[3]][2]) / 4;
+      const d = Math.max(0, rn[0] * L[0] + rn[1] * L[1] + rn[2] * L[2]);
+      const g = Math.round(26 + 58 * d);
+      faces.push({ idx: f.idx, z, fill: `rgb(${g},${g},${g})` });
+    }
+    faces.sort((a, b) => a.z - b.z);
+    c.lineJoin = 'round';
+    for (const f of faces) {
+      c.beginPath();
+      f.idx.forEach((vi, k) => {
+        const q = vertsP[vi];
+        if (k === 0) c.moveTo(q[0], q[1]); else c.lineTo(q[0], q[1]);
+      });
+      c.closePath();
+      c.fillStyle = f.fill;
+      c.fill();
+      c.strokeStyle = '#d6d6d6';
+      c.lineWidth = Math.max(1.3, W / 420);
+      c.stroke();
+    }
+
+    // 三轴：负半轴细虚线，正半轴粗实线 + 箭头 + 大标签
+    const origin = proj(rot([0, 0, 0]));
+    c.lineCap = 'round';
+    for (const ax of IMU_AXES) {
+      const vR = rot(ax.vec);
+      const tip = proj([vR[0] * IMU_AXIS_LEN, vR[1] * IMU_AXIS_LEN,
+        vR[2] * IMU_AXIS_LEN]);
+      const back = proj([-vR[0] * 0.62, -vR[1] * 0.62, -vR[2] * 0.62]);
+
+      c.save();
+      c.setLineDash([5, 7]);
+      c.strokeStyle = ax.color;
+      c.globalAlpha = 0.45;
+      c.lineWidth = Math.max(2, W / 280);
+      c.beginPath(); c.moveTo(origin[0], origin[1]); c.lineTo(back[0], back[1]);
+      c.stroke();
+      c.restore();
+
+      c.strokeStyle = ax.color;
+      c.lineWidth = Math.max(4.5, W / 110);
+      c.beginPath(); c.moveTo(origin[0], origin[1]); c.lineTo(tip[0], tip[1]);
+      c.stroke();
+
+      const ang = Math.atan2(tip[1] - origin[1], tip[0] - origin[0]);
+      const hs = Math.max(12, W * 0.034);
+      const spread = 0.5;
+      c.fillStyle = ax.color;
+      c.beginPath();
+      c.moveTo(tip[0], tip[1]);
+      c.lineTo(tip[0] - Math.cos(ang - spread) * hs,
+        tip[1] - Math.sin(ang - spread) * hs);
+      c.lineTo(tip[0] - Math.cos(ang + spread) * hs,
+        tip[1] - Math.sin(ang + spread) * hs);
+      c.closePath();
+      c.fill();
+
+      const ux = tip[0] - origin[0], uy = tip[1] - origin[1];
+      const ul = Math.hypot(ux, uy) || 1;
+      const off = Math.max(30, W * 0.062);
+      const fpx = Math.max(24, Math.round(W * 0.064));
+      const pad = fpx * 0.72;
+      const lx = Math.max(pad, Math.min(W - pad,
+        tip[0] + (ux / ul) * off));
+      const ly = Math.max(pad, Math.min(H - pad,
+        tip[1] + (uy / ul) * off));
+      c.font = `900 ${fpx}px Nunito, "Noto Sans SC", sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.lineWidth = Math.max(5, W * 0.014);
+      c.strokeStyle = '#0b0b0b';
+      c.strokeText(ax.label, lx, ly);
+      c.fillStyle = ax.color;
+      c.fillText(ax.label, lx, ly);
+    }
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
+
+    c.beginPath();
+    c.arc(origin[0], origin[1], Math.max(5, W * 0.011), 0, Math.PI * 2);
+    c.fillStyle = '#f5f5f5';
+    c.fill();
+    c.strokeStyle = '#0b0b0b';
+    c.lineWidth = Math.max(2, W * 0.005);
+    c.stroke();
+  }
+
+  function drawImuFrame(now) {
+    const W = imuCanvas.width, H = imuCanvas.height;
+    const c = imuCtx;
+    const roll = (imuCur && imuCur.valid) ? imuCur.roll : 0;
+    drawImuBackdrop(c, W, H, roll);
+
+    if (!imuCur || !imuCur.valid) {
+      let msg = '等待 IMU 数据…';
+      if (imuCur && imuCur.error === 'imu_disabled') msg = 'IMU 未启用（viewer.yaml: imu_enabled）';
+      else if (imuCur && imuCur.error) msg = 'IMU 不可用：' + imuCur.error;
+      else if (imuCur && imuCur.calibrating) msg = 'IMU 校准中，请保持静止…';
+      else if (imuAge && now - imuAge > 5000) msg = 'IMU 数据超时，正在重连…';
+      c.fillStyle = '#f5f5f5';
+      c.font = `800 ${Math.max(22, Math.round(W * 0.038))}px Nunito, "Noto Sans SC", sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(msg, W / 2, H / 2);
+      c.textAlign = 'left';
+      c.textBaseline = 'alphabetic';
+      return;
+    }
+
+    drawImuGeometry(c, W, H, imuCur.roll, imuCur.pitch, imuCur.yaw);
+
+    if (imuAge && now - imuAge > 5000) {
+      c.fillStyle = '#d4d4d4';
+      c.font = `800 ${Math.max(18, Math.round(W * 0.03))}px Nunito, "Noto Sans SC", sans-serif`;
+      c.textAlign = 'center';
+      c.fillText('IMU 数据中断，正在重连…', W / 2, H - 18);
+      c.textAlign = 'left';
+    }
+  }
+
+  function imuTick(now) {
+    imuRaf = 0;
+    if (mode !== 'imu') return;
+    const t = now || performance.now();
+    if (imuPending && t - imuDomAt >= IMU_DOM_MS) paintImuDom();
+    drawImuFrame(t);
+    imuRaf = requestAnimationFrame(imuTick);
+  }
+
+  function startImuView() {
+    // 画布分辨率跟 CSS 尺寸 × DPR 走，避免拉伸模糊
+    try {
+      const rect = imuCanvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(320, Math.round((rect.width || 640) * dpr));
+      const h = Math.max(240, Math.round((rect.height || 480) * dpr));
+      if (imuCanvas.width !== w || imuCanvas.height !== h) {
+        imuCanvas.width = w;
+        imuCanvas.height = h;
+      }
+    } catch (e) { /* 测试桩没有布局尺寸，用默认分辨率 */ }
+    if (!imuRaf) imuRaf = requestAnimationFrame(imuTick);
+  }
+
+  function imuClose() {
+    if (imuWs) {
+      try { imuWs.onclose = null; imuWs.close(); } catch (e) {}
+      imuWs = null;
+    }
+    if (imuRaf) {
+      if (window.cancelAnimationFrame) window.cancelAnimationFrame(imuRaf);
+      imuRaf = 0;
+    }
+  }
+
+  function imuConnect() {
+    if (mode !== 'imu' || imuWs) return;
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    imuWs = new WebSocket(proto + location.host + '/ws/imu');
+    imuWs.onopen = () => {
+      imuRetry = 600;
+      imuEl.status.textContent = '等待数据…';
+      imuEl.status.classList.remove('bad');
+    };
+    imuWs.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') return;
+      let d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      onImu(d);
+    };
+    imuWs.onclose = () => {
+      imuWs = null;
+      if (mode !== 'imu') return;
+      imuEl.status.textContent = '连接断开，正在重连…';
+      imuEl.status.classList.add('bad');
+      setTimeout(imuConnect, imuRetry);
+      imuRetry = Math.min(imuRetry * 1.6, 3000);
+    };
+    imuWs.onerror = () => { try { if (imuWs) imuWs.close(); } catch (e) {} };
+  }
+
+  function onImu(d) {
+    imuCur = d;
+    imuAge = performance.now();
+    imuPending = d;
+    // 100Hz 数据全量写 11 个文本节点会拖慢主线程（画面看着卡）；
+    // 3D 立方体仍按 rAF 用最新一帧画，文字面板节流到约 20Hz。
+    if (imuAge - imuDomAt >= IMU_DOM_MS) paintImuDom();
+  }
+
+  function paintImuDom() {
+    const d = imuPending;
+    if (!d) return;
+    imuPending = null;
+    imuDomAt = performance.now();
+    const st = imuEl.status;
+    st.classList.remove('bad');
+    if (d.error === 'imu_disabled') {
+      st.textContent = 'IMU 未启用';
+      st.classList.add('bad');
+    } else if (d.error) {
+      st.textContent = '不可用：' + d.error;
+      st.classList.add('bad');
+    } else if (d.calibrating) {
+      st.textContent = '校准中（保持静止）…';
+    } else if (!d.valid) {
+      st.textContent = '等待传感器…';
+    } else {
+      st.textContent = d.still ? '静止' : '运动中';
+    }
+
+    if (d.valid) {
+      imuEl.roll.textContent = fmtNum(d.roll, Math.abs(d.roll) < 10 ? 2 : 1);
+      imuEl.pitch.textContent = fmtNum(d.pitch, Math.abs(d.pitch) < 10 ? 2 : 1);
+      imuEl.yaw.textContent = fmtNum(d.yaw, Math.abs(d.yaw) < 10 ? 2 : 1);
+      imuEl.gx.textContent = fmtNum(d.gx, 2);
+      imuEl.gy.textContent = fmtNum(d.gy, 2);
+      imuEl.gz.textContent = fmtNum(d.gz, 2);
+      imuEl.ax.textContent = fmtNum(d.ax, 2);
+      imuEl.ay.textContent = fmtNum(d.ay, 2);
+      imuEl.az.textContent = fmtNum(d.az, 2);
+      imuEl.temp.textContent = fmtNum(d.temp, 1);
+      imuEl.rate.textContent = fmtNum(d.hz, 0);
+    } else {
+      for (const k of ['roll', 'pitch', 'yaw', 'gx', 'gy', 'gz',
+        'ax', 'ay', 'az', 'temp', 'rate']) {
+        imuEl[k].textContent = '--';
+      }
+    }
+  }
+
+  function switchMode(next) {
+    if (next === mode) return;
+    mode = next;
+    const cam = mode === 'camera';
+    tabCamera.classList.toggle('on', cam);
+    tabImu.classList.toggle('on', !cam);
+    tabCamera.setAttribute('aria-selected', cam ? 'true' : 'false');
+    tabImu.setAttribute('aria-selected', cam ? 'false' : 'true');
+    tabCamera.active = cam;
+    tabImu.active = !cam;
+    document.body.classList.toggle('imu-mode', !cam);
+    imuPanel.hidden = cam;
+    // 工具条 / 顶部指标 / 底部收发都是摄像头视图的东西，IMU 下收起来
+    document.getElementById('toolbar').hidden = !cam;
+    document.getElementById('metrics').hidden = !cam;
+    document.getElementById('foot').hidden = !cam;
+    if (cam) {
+      paused = false;
+      imuClose();
+      if (!ws) {
+        retry = 600;
+        connectedAt = 0;
+        setConnected(false, '正在连接采集节点…');
+        connect();
+      }
+    } else {
+      paused = true;
+      tune.classList.remove('show');   // 摄像头调参面板跟着收起
+      // 切走就关掉画面 WS：省带宽/CPU，切回来再重连
+      if (ws) {
+        try { ws.onmessage = null; ws.onclose = null; ws.close(); } catch (e) {}
+        ws = null;
+      }
+      imuEl.status.textContent = '连接中…';
+      startImuView();
+      imuConnect();
+    }
+  }
+
+  tabCamera.addEventListener('click', () => switchMode('camera'));
+  tabImu.addEventListener('click', () => switchMode('imu'));
 
   // 断流看门狗：遮罩只在 onFrame 成功时隐藏，一旦采集中断/掉线，画面会
   // 冻在最后一帧却什么都不提示——最容易让人以为"程序还在跑"。
@@ -1087,6 +1948,11 @@
       overlay.classList.remove('hide');
     }
   }, 500);
+
+  window.addEventListener('resize', fitView);
+  document.addEventListener('fullscreenchange', fitView);
+  if (window.ResizeObserver) new ResizeObserver(fitView).observe(stage);
+  fitView();
 
   setInterval(pollHealth, 2000);
   pollHealth();

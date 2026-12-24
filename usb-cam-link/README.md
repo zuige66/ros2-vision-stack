@@ -1,17 +1,69 @@
-# USB 摄像头 → ROS 2 → YOLOv8 → 浏览器实时画面
+# USB 摄像头 → ROS 2 → YOLOv8n → 浏览器实时画面 + MPU6050 3D 姿态
 
-**USB 摄像头 → V4L2 用户态采集 → JPEG → ROS 2 Humble →（可选）YOLOv8 → WebSocket → 浏览器 canvas**
+**USB 摄像头 → V4L2 采集 → JPEG → ROS 2 →（可选）YOLOv8n ONNX → WebSocket → 浏览器 canvas / 立方体三轴姿态**
 
-稳定 20 fps 出流 ｜ 推理 29 ms/帧 ｜ 局域网浏览器零安装 ｜ 不写内核模块
+树莓派 5 独立运行 ｜ 1280×720@30 采集 ｜ 20 fps 推流（与推理彻底解耦）｜ YOLOv8n ONNX416 ~100 ms/帧 ｜ MPU6050 100 Hz 独立通道 ｜ 浏览器零安装 ｜ 不写内核模块
 
-[实际效果](#实际效果) · [架构](#二架构) · [快速开始](#四快速开始wsl2) · [树莓派部署](#五树莓派部署) · [参数](#六参数) · [排障](#七排障)
+[核心特性](#核心特性) · [性能实测](#性能实测树莓派-5) · [架构](#二架构三线程解耦) · [实时性原理](#四实时性原理预览与推理解耦) · [IMU 与三轴几何](#五imu-姿态链路与三轴几何) · [界面设计规范](#六网页界面设计规范) · [与同学项目对比](#七与同学项目对比吸收与改进) · [树莓派部署](#九树莓派部署) · [参数](#十参数)
 
-**仓库**：https://github.com/zuige66/ros2-vision-stack.git
+**仓库**：https://github.com/zuige66/ros2-vision-stack.git（作者 lirui）
 
-一台机器接 USB 摄像头做采集，任何有浏览器的设备打开网址就能看到画面；
-再开一个参数，画面里的东西会被 YOLOv8 认出来——框、类别、置信度都在浏览器里实时画。
-面向 Ubuntu 22.04，开发在 WSL2，也可直接跑在原生 Ubuntu（本文档的实拍就是这样跑的），
-最终部署到树莓派。不写内核模块，用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
+一台树莓派 5 接一颗免驱 USB 摄像头，局域网或公网任意设备打开浏览器就能看到实时画面；
+打开检测后，画面里的东西由 YOLOv8n 认出来，框、类别、置信度以矢量形式叠在 canvas 上；
+网页还可以切到 **IMU** 页，看 MPU6050 的姿态读数和一个随姿态旋转的**几何立方体 + 三轴坐标图**（X 红 / Y 绿 / Z 蓝）。
+预览、推理、IMU 是三条互不阻塞的链路——推理慢不会拖慢画面，视频卡不会拖慢姿态。
+不写内核模块：用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
+
+## 核心特性
+
+- **三线程解耦（实时性关键）**：ROS 回调只覆盖最新帧并立刻写预览槽；推理独立线程只追最新帧、结果写检测缓存；aiohttp 只推最新版本。画面不再"推理完才发一帧"。
+- **MJPG 零重编码直通**：采集节点把摄像头原始 JPEG 原样发布；`cam_viewer` 不解码、不重新编码，单帧经过网页节点只花亚毫秒级（实测采集时间戳→节点收到 0.7~7.7 ms，平均 ~2 ms）。
+- **推理可选 + 自动降级**：`model` 留空就是纯预览；权重缺失、ort/torch 异常时自动退化为纯预览，画面照常推。Pi 5 上 ONNX Runtime（imgsz=416）实测 95~110 ms/帧，约 9.5 fps，独立于 20 fps 画面流。
+- **检测缓存带时间戳**：帧头带 `dets` 与 `det_age_ms`，检测框异步更新、允许滞后一个推理周期，不再阻塞画面；`/health` 暴露 `infer_fps`、`det_age_ms`。
+- **IMU 独立高速通道**：MPU6050（I2C1，WHO_AM_I=0x68 已实测确认）由独立线程读取，开源库 [ahrs](https://github.com/Mayitzin/ahrs) 的 Mahony 四元数滤波消零漂，经 `/ws/imu` 以约 95~100 Hz 推送 JSON；不与图像帧绑定。
+- **三轴几何 IMU 图**：Canvas 2D 手写 3D 立方体 + 三根高亮粗箭头轴（X 红 / Y 绿 / Z 蓝，带箭头与标签），默认等轴测视角，静止时也能同时看到立方体三个面和全部三轴；随 roll/pitch/yaw 实时旋转，无 WebGL/three.js 依赖。
+- **黑白灰大字界面**：纯黑白灰配色（无蓝绿渐变/光晕）、Nunito 圆润粗体大字、全部说明改为悬浮提示、Google 开源 Material Web 组件（tabs / icon button / dialog / progress，本地打包 + 本地字体）；纯静态单文件 + 本地 vendor，离线可用。
+- **公网低带宽自适应**：局域网连接照旧 20 fps / 1280×720；公网经 frp 的连接自动切 `mode=low`（约 8 fps / 640px JPEG / ~0.5 Mbps），不再把云服务器带宽和隧道队列塞满，`/health` 不再被拖到几秒。
+- **工程鲁棒性**：JPEG SOI/EOI 坏帧校验、V4L2 热插拔重连与卡死检测、token + 7 天 Cookie 鉴权（`/health` 免令牌）、frp 公网穿透、`/snapshot.jpg?box=1` 服务端出图、人形跳变 webhook、`/api/controls` 网页调曝光/增益。
+- **可测**：`test_imu.py` + `test_viewer_helpers.py`（16 项 pytest）；`web_ui_smoke.js`（27 项前端按钮/协议/IMU 切换冒烟）；`ws_check.py` 协议校验；`web_ui_smoke.js` 不依赖浏览器。
+
+## 性能实测（树莓派 5）
+
+环境：Raspberry Pi 5 Model B（8 GB，4×Cortex-A76）/ Ubuntu 24.04.5 LTS / ROS 2 Jazzy / Python 3.12 /
+YOLOv8n ONNX（`imgsz=416`，ONNX Runtime 1.20.1）/ USB 摄像头 1280×720 MJPG@30 / MPU6050（I2C1）。
+实测日期 2026-12-23，数据来自 `/health` 与 WebSocket 帧头统计（`scripts/tests` 同类探针）。
+
+| 指标 | 优化前（单 worker：推理完才推流） | 优化后（预览/推理解耦） |
+|---|---|---|
+| 采集 | 1280×720 MJPG@30，约 55~60 KB/帧 | 同左，MJPG 直通零重编码 |
+| 网页出流帧率 | **9.5~9.9 fps**（被推理 ~100 ms 卡住） | **19.8~20.4 fps**（`stream_fps=20`；设 `30.0` 可跟满采集 30 fps） |
+| 网页帧间隔 | ~100 ms，随推理耗时抖动 | ~50 ms 稳定；画面不等推理 |
+| 推理耗时 / 帧率 | ~100~110 ms，9.1~9.6 fps | 同左，但完全在独立线程（`infer_fps≈9.4~9.6`） |
+| 单帧等待推理 | 每帧 ~100 ms（体感延迟主因） | **0 ms**（检测框异步滞后，`det_age_ms` 平均 ~50 ms、最大约 200 ms） |
+| 采集时间戳→节点 `lat_ms` | 0.7~4.6 ms | 0.7~7.7 ms（仍不含转发/浏览器解码） |
+| 端到端画面延迟 | 约 150~250 ms+，随推理抖动 | 预览路径只剩采集节拍 + 转发 + 浏览器解码（局域网 ~20 fps；公网低带宽模式 8 fps / 640×360） |
+| 带宽 | ~4.4 Mbps @ ~10 fps | 局域网 ~5~9 Mbps @ 20 fps；**公网自动低带宽 ~0.48 Mbps @ 8 fps（640px JPEG q58）** |
+| IMU 更新率 | 无 / 绑在图像帧率上 | **94~96 Hz 独立 `/ws/imu`**，静止 Roll/Pitch 噪声 <0.1° |
+
+> 体感延迟对比请分清口径：`lat_ms` 是采集端时间戳到网页节点收到帧的时间（毫秒级）；
+> 旧实现真正的问题是**收到帧后还要等推理结束才发**（~100 ms 固定延迟 + 抖动），
+> 现在这段等待已经从预览路径移除。检测框仍会比画面慢一个推理周期，属于实时系统
+> "要最新画面、框允许异步"的取舍，见下一节。
+
+### 公网卡顿排查（2026-12-24）
+
+把预览提到 20 fps 后，局域网正常（20 fps / 5~9 Mbps），但公网页越来越卡、`/health` TTFB 涨到 3~9 s。
+在 Pi 上查 `ss -tnpq` 看到 frpc 隧道发送队列和本机 viewer→frpc 队列积到 MB 级：18~20 fps 的
+720p MJPG（约 9 Mbps）远超云端 frp 中继可用带宽（约 1 Mbps），TCP 队列越堆越深，画面和接口请求一起排队。
+
+修复：**按连接限速/降码率，而不是全局降帧**。
+
+- 统一入口 `viewer_node.py:_ws`：局域网连接（`?lan=1`）保持 20 fps / 1280×720 原始 MJPG；
+  公网页面自动请求 `?mode=low`（8 fps、缩到 640px、JPEG q58，Pi 5 上约 5~7 ms/帧转码）；
+  旧页面漏带参数时，来自回环（frp 转发）的连接也默认按 low 处理，避免再次塞满隧道。
+- 实测公网：`fps=8`、码率 **0.48 Mbps**、节点延迟 ~2 ms、`/health` TTFB **0.13 s**（此前 3~9 s）；
+  浏览器加载 ~1.0 s，画面 640×360 显示但检测框仍按原图 1280×720 坐标缩放对齐。
+- 可用 `?mode=low&fps=6&maxw=480&q=50` 进一步降码率；`fps`/`maxw`/`q` 也可单独覆盖。
 
 ## 实际效果
 
@@ -30,6 +82,18 @@
 
 框和标签是前端 canvas 画的，图像本身不二次编码，所以延迟和纯预览时一样。
 标签里的百分比是置信度，画面暗到只有键盘轮廓时它仍能认出来（`keyboard 79%`）。
+
+**当前界面与解耦后的推流**（树莓派 5 + 黑白灰大字界面，实测截图）：
+
+<img src="docs/images/stage-view.png" width="720" alt="黑白灰界面：画面、白色检测框与顶部帧率/码率/入站延迟">
+
+顶部是实时读数（帧率 / 码率 / 入站延迟），画面上的检测框为白色矢量框；
+同一时刻的 `/health`：`fps 20.1`、`infer_fps 9.2`、`infer_ms 108.7`、`det_age_ms 35.9`。
+画面流不等推理，检测框按推理节奏异步刷新。
+
+**IMU 页**（实拍，MPU6050 静止在桌面，几何立方体 + 三轴坐标 + 实时读数）：
+
+<img src="docs/images/imu-view.png" width="720" alt="IMU 姿态页：立方体与 X/Y/Z 三轴几何图、Roll/Pitch/Yaw 读数">
 
 本机实测（Ubuntu 22.04 台式机 + USB 摄像头 + GTX 1060）：
 
@@ -85,35 +149,43 @@ ls -l /dev/video*                       # 看到注册出来的字符设备
 v4l2-ctl --list-devices                 # 看到 driver name 与 bus info
 ```
 
-## 二、架构
+## 二、架构（三线程解耦）
 
 ```
-┌──────────── Windows ─────────────┐      ┌───────── WSL2 / Ubuntu 22.04 ─────────┐
-│ USB 摄像头  FHD C3 Camera        │      │                                      │
-│   VID 32E6 / PID 9221            │      │  /dev/video0                         │
-│        │ usbipd-win 转发          │      │      │ V4L2: ioctl + mmap + poll     │
-└────────┼─────────────────────────┘      │      ▼                               │
-         └────────── USB/IP ──────────────►│  usb_cam_node  [C++]                 │
-                                          │    原始帧 → JPEG（MJPG 则零重编码）  │
-                                          │    → /image_raw/compressed           │
-                                          │      QoS: BEST_EFFORT, KEEP_LAST(1)  │
-                                          │      ▼                               │
-                                          │  cam_viewer  [Python]                │
-                                          │    订阅 →（可选 YOLOv8）→ HTTP+WS    │
-                                          └──────┬───────────────────────────────┘
-                                                 │ ws://host:8000/ws
-                                                 ▼
-                                        浏览器 canvas 画图 + 矢量框
+USB 摄像头（UVC，1280×720 MJPG@30）
+        │  V4L2：ioctl + mmap + poll（usb_cam_node，C++）
+        ▼
+  /image_raw/compressed  ← JPEG 原样直通，QoS BEST_EFFORT + KEEP_LAST(1)
+        │  DDS / RTPS（同机共享内存，不排队）
+        ▼
+  cam_viewer（Python，单进程三线程）
+  ├─ ROS 回调线程：覆盖最新 JPEG；≤0.1 ms 内写预览帧头（带检测缓存）并 +版本号
+  ├─ 推理线程：只取最新帧 → YOLOv8n ONNX(416) ≈100 ms → 写检测缓存（不碰输出槽）
+  └─ aiohttp 线程：/ws 每 5 ms 查版本号，变了就推；/ws/imu 独立推姿态；HTTP API
+        │
+        │  WebSocket /ws：二进制帧 [4B 小端头长][JSON 头][JPEG 原图]
+        │  WebSocket /ws/imu：约 100 Hz JSON 姿态
+        ▼
+  浏览器：canvas 解码 JPEG + 用帧头 dets 画矢量框；IMU 页用 Canvas 2D 渲染立方体 + 三轴
+
+MPU6050（I2C1 0x68）
+  └─ ImuReader 线程（100 Hz 采样、ahrs Mahony 四元数滤波、静止检测）→ snapshot 槽 → /ws/imu
 ```
 
-两个节点，一个话题：
+常用部署也含 frp 公网穿透：Pi 上 `frpc` 把本机 8000 映射到云端 `frps` 的远端端口；
+网页与 WebSocket 共用同一鉴权（`?token=` 首次种 7 天 Cookie），`/health` 免令牌。
 
-| 节点 | 语言 | 职责 | 不做的事 |
+| 节点 / 线程 | 语言 | 职责 | 不做的事 |
 |---|---|---|---|
-| `usb_cam_node` | C++ | V4L2 取流、JPEG 编码、发布 `CompressedImage` | 不解码、不推理、不做图像处理 |
-| `cam_viewer` | Python | 订阅、可选推理、HTTP + WebSocket 推流 | 不在回调里推理 |
+| `usb_cam_node` | C++ | V4L2 取流、MJPG 校验/直通、发布 `CompressedImage` | 不解码、不推理 |
+| `cam_probe` | C++ | 摄像头体检：格式、分辨率、帧率、控件能力 | 不进 ROS 图 |
+| `cam_viewer` ROS 回调 | Python | 只存最新帧 + 拼预览帧头 | 不做推理 |
+| `cam_viewer` 推理线程 | Python | 只追最新帧做 YOLO，写检测缓存 | 不阻塞画面 |
+| `cam_viewer` HTTP/WS | Python aiohttp | 推送帧、IMU、截图、调参、鉴权 | 不做推理 |
+| `ImuReader` | Python | MPU6050 采样 + ahrs Mahony 四元数滤波 + 静止判定 | 不碰图像 |
 
-同一份 V4L2 代码还编出了一个体检工具 `cam_probe`，插上摄像头第一步就跑它。
+两个节点发布/订阅的关系只有一条图像话题 +（可选）一条检测结果话题；IMU 不进 ROS 图，
+直接由节点内线程提供 `/ws/imu`，少一层转发延迟，也不依赖 vision_msgs。
 
 ## 三、目录结构
 
@@ -130,9 +202,11 @@ usb-cam-link/
 │   │   ├── config/cam.yaml            全部参数，改完重启即可
 │   │   └── launch/cam.launch.py
 │   └── cam_viewer/                    [Python / ament_python]
-│       ├── cam_viewer/viewer_node.py  订阅 + 推理 worker + aiohttp 服务（含 /snapshot.jpg、/api/controls）
-│       ├── cam_viewer/web/index.html  前端：canvas 画图 + 叠加框 + HUD + 调参面板
-│       ├── test/                      pytest：jpeg_size 解析、控件名校验（不需要设备）
+│       ├── cam_viewer/viewer_node.py  订阅 + 预览线程 + 推理线程 + aiohttp（/ws、/ws/imu、/snapshot.jpg、/api/controls）
+│       ├── cam_viewer/imu.py          MPU6050 I2C 驱动 + ahrs Mahony/Madgwick 四元数滤波（缺依赖退回卡尔曼）+ 相对姿态 + mock
+│       ├── cam_viewer/web/index.html  前端单文件：黑白灰大字 UI + canvas 画面 + 立方体三轴几何
+│       ├── cam_viewer/web/vendor/     本地 vendor（material-web 2.5.0 打包 112KB + Nunito woff2，离线可用）
+│       ├── test/                      pytest：imu / jpeg_size / 控件名校验（不需要设备）
 │       ├── config/viewer.yaml
 │       └── launch/
 │           ├── viewer.launch.py
@@ -160,7 +234,8 @@ usb-cam-link/
 │   │   └── pub_image.py               把一张照片当摄像头发（验检测用）
 │   ├── pi/
 │   │   ├── env.sh                     公共环境：按 /opt/ros/* 探测发行版（Humble/Jazzy 通用）
-│   │   ├── install_deps.sh            apt 运行时依赖（aiohttp/opencv/v4l-utils）
+│   │   ├── install_deps.sh            apt 运行时依赖（aiohttp/opencv/v4l-utils）+ ahrs 滤波库
+│   │   ├── wheels/ahrs-0.4.0-py3-none-any.whl  离线 wheel（pip 源缺包时用）
 │   │   ├── install_yolo.sh            torch + ultralytics + 权重（numpy 钉 <2）
 │   │   ├── export_onnx.sh             导出 ONNX / ncnn：Pi 上纯 CPU 推理快 2~3 倍
 │   │   ├── build.sh                   树莓派上编译
@@ -184,7 +259,195 @@ usb-cam-link/
     └── 环境配置清单.md                 版本清单、WSL 与树莓派的差异
 ```
 
-## 四、快速开始（WSL2）
+## 四、实时性原理：预览与推理解耦
+
+### 1. 旧实现慢在哪
+
+旧版 `cam_viewer` 只有一个 worker：`取帧 → 推理（~100 ms）→ 写输出槽 → 推流`。
+于是：
+
+```
+采集 30 fps ──► [ 推理 100 ms ] ──► 推流 10 fps
+                   ▲ 每帧都要在这里排队等
+```
+
+推理不仅把帧率压到 ~10 fps，还把**每一帧的发送时间推迟了约 100 ms**；推理偶发抖动
+（实测 100~255 ms）时画面跟着抖。`header.lat_ms` 只有 ~2 ms 会让人误以为"延迟很低"，
+但那是"节点收到帧"的时间，真正到浏览器还要再加上推理等待。
+
+### 2. 新实现的三步
+
+1. **ROS 回调线程**（`_on_image`）：只做 `bytes(msg.data)`、覆盖 `_raw`、`_raw_seq++`。
+   拿到最新帧后直接生成预览帧头并写入 `_out`、`_version++`——不推理、不重新编码，
+   单帧耗时约 0.1 ms。
+2. **推理线程**（`_worker`）：等 `_raw_seq` 变化，取最新 JPEG 解码 → YOLO ONNX 推理
+   → 把 `dets` 列表整体替换到 `_dets`、记录推理完成时刻 `_det_at`。推理慢时自然跳过
+   中间采集帧，绝不影响预览输出槽。
+3. **aiohttp 线程**：`/ws` 每 5 ms 查一次 `_version`，有变化就把最新
+   `[4B][JSON][JPEG]` 发给每个客户端；没变化不占带宽。
+
+```
+采集 30 fps ──► 预览路径（0 ms 等待）────────────► 推流 20 fps
+        └────► 推理线程（~100 ms）─► 检测缓存 ─► 帧头 dets（最多滞后一个推理周期）
+```
+
+### 3. 帧头与节流
+
+`[4B 小端头长][JSON 头][JPEG 原始字节]`，JSON 头字段：
+
+| 字段 | 含义 |
+|---|---|
+| `w` / `h` / `bytes` | 原图宽高与 JPEG 字节数 |
+| `det` | 检测模型是否启用（未启用时前端不画框并提示） |
+| `dets` | 最近一次检测结果缓存（`x1,y1,x2,y2,cls,name,conf`，原图像素坐标） |
+| `infer_ms` | 最近一次推理耗时（ms） |
+| `lat_ms` | 采集端时间戳 → 网页节点收到帧的时间（ms）；时间戳缺失为 -1 |
+| `det_age_ms` | 检测缓存距今的时间（ms）；未推理过为 -1；视觉上等于"框比画面慢多久" |
+| `n` | 检测框数量（`len(dets)`） |
+| `fps` | 预览输出帧率（最近窗口） |
+
+- **`stream_fps` 令牌桶**：采集 30 fps、上限 20 fps 时不是"每两帧发一帧"（会掉到 15 fps），
+  而是容量为 2 的令牌桶按 2/3 比例均匀出帧，实测 **19.8~20.4 fps**；设 `0` 表示不节流。
+- **按连接节奏控制**：`stream_fps` 是全局上限；每条 `/ws` 连接另有独立令牌桶（`lan=1` 20 fps；
+  公网 `mode=low` 8 fps + 640px 缩小重编码），避免慢链路把 frp/客户端缓冲堆满。
+- **前端丢旧**：浏览器解码期间到达的新帧直接丢弃（`if (decoding) return`），永远不让
+  解码队列积压；检测框坐标是原图像素坐标，缩放后与当前帧天然对齐。
+- **框滞后但画面不卡**：这是实时系统的取舍——人眼对画面流畅度远比对框的 100 ms 滞后敏感。
+  帧头带 `det_age_ms` 方便观察和后续做预测（如速度补偿）。
+
+## 五、IMU 姿态链路与三轴几何
+
+### 1. 硬件与参数
+
+型号：**MPU-6050**（常见 GY-521 模块，`WHO_AM_I(0x75)` 实测读回 `0x68`）。接树莓派 I2C1（40pin 物理引脚）：
+`VCC→3V3(pin1)`、`GND→GND(pin6)`、`SDA→GPIO2(pin3)`、`SCL→GPIO3(pin5)`，AD0 接 GND 时地址 `0x68`
+（参数 `imu_addr: 104`）；`imu_enabled: true` 才会碰 I2C，`imu_mock: true` 可不接硬件演示。需要 `smbus2`、
+`ahrs`（可选，缺了退回内置卡尔曼）与 `/dev/i2c-1`（`i2c` 组权限）。启动后前约 2 秒静止校准陀螺零偏与重力基准，
+之后 `roll/pitch` 是相对校准姿态的增量（静止为 0°）。
+
+MPU6050 **自带片上温度传感器**（寄存器 `0x41/0x42`，`temp = raw/340 + 36.71`），网页「温度」显示的就是它；
+测的是芯片结温（自热后比环境高 1~3°C），只适合看传感器是否过热，**不能当环境/物体测温**。
+
+### 2. 数据流与解算
+
+```
+MPU6050 14B 原始数据 (ax,ay,az,temp,gx,gy,gz)
+   ├─ 加速度计归一化 → gravity_basis → relative_tilt → acc_roll / acc_pitch
+   ├─ 陀螺仪扣零偏 → gx/gy/gz (°/s)
+   ├─ ahrs Mahony（6 轴，无磁力计，k_P=1.0/k_I=0.3）：四元数姿态 + 零偏在线估计
+   │    加速度模长偏离 1g 时只做陀螺积分（不被运动加速度带偏）
+   ├─ 机体重力向量 → relative_tilt → roll / pitch（相对校准姿态）
+   ├─ 静止检测（三轴角速度 <1.5°/s 且模长偏离 <0.35 m/s²）→ 显示 yaw 缓慢衰减
+   └─ yaw：无磁力计，仅陀螺积分 + 静止回收（相对近似航向）
+              │ 约 100Hz 更新 snapshot（带 seq）
+              ▼
+     /ws/imu JSON：valid, calibrating, still, t, roll, pitch, yaw,
+                   gx, gy, gz, ax, ay, az, temp, hz, mock, filter, error
+```
+
+IMU 与图像完全解耦：`ImuReader` 是独立线程，`/ws/imu` 是独立 WebSocket 路由，
+视频卡顿/切到 IMU 页关闭图像 WS 都不影响姿态流。网页切到 IMU 页时关闭 `/ws`（省带宽/CPU），
+切回摄像头再重连 `/ws`；`/health.imu` 免 token 可探活。硬件缺失或 I2C 失败时只在 IMU 页
+显示"IMU 不可用"，视频链路照常。
+
+网页端**不做插值/平滑**：后端 Mahony 四元数滤波已经把噪声滤过（静止 roll/pitch 噪声 <0.01°），
+100 Hz 数据在 rAF 下直接渲染；文字面板节流到约 20 Hz（3D 立方体仍每帧用最新数据），避免 100 Hz 写 DOM 拖慢主线程。
+二次平滑只会额外引入几十到上百毫秒滞后。
+
+### 3. 网页里的立方体 + 三轴几何图
+
+IMU 页不再画 PCB 元件建模，而是一个简洁的几何图形（Canvas 2D 手写，无 WebGL/three.js 依赖）：
+
+- **立方体**：6 个面按法线做背面剔除，灰阶按面法线与光照方向点积分层（26~84 灰），
+  白色描边圆角连接；默认把视角预先旋转成等轴测（pitch +26° / yaw +38°），
+  这样传感器静止（角度≈0°）时也能同时看到三个面和 X/Y/Z 三轴，而不是只看到正对镜头的一个面。
+- **三轴（视觉重点）**：X 红 `#ff5a5f`、Y 绿 `#45d07c`、Z 蓝 `#4c9cff`，从中心向外画粗实线
+  + 大箭头；负半轴用同色细虚线表示；轴标签用 900 字重圆体大字带深色描边，并夹紧在画布内防裁切。
+- **参考系**：纯黑底 + 中性灰刻度环（45° 主刻度/15° 次刻度）+ 随 roll 反向倾斜的虚线地平线；
+  无渐变、无光晕，整页唯一彩色就是三轴本身，便于一眼分辨方向。
+- **性能与适配**：每帧只算 6 个面 + 3 条轴，桌面/手机都是 60 fps；画布按 DPR 自适应，
+  手机竖屏自动切上下布局、画布高度 `min(38vh, 360px)`。
+
+## 六、网页界面设计规范
+
+> 2026-12-24 按用户反馈重做界面。这四条是长期约定，后续改页面也要遵守（完整版见
+> [`docs/界面设计规范.md`](docs/界面设计规范.md)）：
+>
+> 1. **简单配色，尽量黑白灰**：主色只有黑/白/灰，禁止蓝绿渐变、霓虹光晕、彩色卡片背景；
+>    仅 IMU 的 X/Y/Z 三轴允许用红/绿/蓝区分方向。
+> 2. **文字全部增大、加粗、圆润**：统一用 Nunito（拉丁/数字，本地 woff2 变量字体）+ 中文
+>    Noto Sans SC / PingFang SC，字重 700~900；标题 24~28px、正文 15~19px、指标读数 32px、
+>    IMU 角度 50px；不用细体小字。
+> 3. **不放小字提醒，提醒全部悬浮显示**：页面只保留标签和数值；说明文字统一写在
+>    `data-tip` 属性里，鼠标悬浮或键盘聚焦时弹出白底黑字大号圆角气泡（16px/700），
+>    按钮、指标、IMU 读数、底部状态都这么处理。
+> 4. **组件用 Google 开源 Material Web，布局大气**：`@material/web` 2.5.0 用 esbuild 本地打包成
+>    `web/vendor/material-web.js`（112KB，离线可用），使用 `md-tabs`/`md-primary-tab`、
+>    `md-filled-tonal-icon-button`、`md-filled-button`、`md-dialog`、`md-circular-progress`；
+>    图标采用 Material Icons 路径、本地内联 SVG；留白宽松、控件 48~54px、圆角 18~26px/999px。
+
+### 落地细节
+
+- **布局**：顶栏 84px（品牌 + Material tabs + 帧率/码率/入站延迟三个大号读数）；画面区全幅
+  canvas + 四角灰色取景框；底部浮动胶囊工具条（全屏 / 检测框 / 详情 / 调参 / 截图 / 录制）；
+  底栏只留帧数、连接、检测状态、分辨率，标签在左、粗体数值在右（14~17px，不是小字提醒）。
+- **IMU 页**：左侧立方体+三轴几何图（`#0b0b0b` 平色底、1px 边框、26px 圆角），右侧
+  MPU-6050 标题 + 状态胶囊 + Roll/Pitch/Yaw 50px 大数字 + 采样/温度 + 角速度/加速度；
+  原来那段"角度为相对校准姿态…"的说明已删掉，改成悬停在标题/角度行时显示。
+- **细节**：`prefers-reduced-motion` 关闭呼吸灯与过渡；保留键盘 focus-visible 大号焦点框；
+  检测框改黑白灰阶；详情弹窗 `md-dialog` 黑灰配色 + `md-filled-button` 关闭；
+  原来的 Material 弹窗行为、全部 DOM ID 和 26 项 `web_ui_smoke.js` 断言保持不变。
+- **设计输入**：本地没有现成 UI skill，参考 Anthropic 官方 `frontend-design` skill 的方法
+  （先定主题与 token 再写样式，避免模板化卡片堆叠）；组件与字体均来自 Google/开源社区并本地化，
+  页面运行时不请求任何外部 CDN。
+
+## 七、与同学项目对比：吸收与改进
+
+对比对象：[`github.com/zywongher/zywongher`](https://github.com/zywongher/zywongher)
+（`vision_project`：`vision_cam` / `vision_detect` / `vision_probe` / `vision_imu` 四个
+ROS 2 节点 + Kotlin 安卓 App + frp 模板 + 实机演示视频；树莓派 5，640×480@20 fps，
+YOLO11n PyTorch CPU）。结论按 2026-12-23 仓库内容整理。
+
+### 1. 值得吸收的优点（已采纳/对齐）
+
+| 优点 | 我们的做法 |
+|---|---|
+| 预览与推理解耦，画面不被推理拖慢 | 进一步做到回调线程直接出帧，连额外 preview 线程的编码都省了 |
+| IMU 走独立 `/ws/imu` 高频通道，不绑图像帧 | 同样独立通道 + 独立 `ImuReader` 线程，约 95~100 Hz |
+| 帧协议 `[4B 头长][JSON 头][JPEG]`，前端矢量画框 | 保留并扩展头字段：`det_age_ms`、`infer_ms` 等 |
+| 推理失败降级纯预览，不拖垮链路 | 保留；权重/依赖异常只告警 |
+| JPEG SOI/EOI 坏帧检测、拔插重连、token 鉴权、frp 公网 | 采集端已实现，且补了卡死检测、Cookie 鉴权、5 秒首帧自检 |
+| README 讲清底层原理（USB/V4L2/DDS/帧协议/卡尔曼/局限） | 本 README 增补"三线程解耦 / 帧协议 / IMU 三轴 / 界面规范 / 对比"章节 |
+| 原生安卓 App、演示视频 | 暂未做；网页已通过 `body.embed` 兼容 WebView |
+
+### 2. 它的可改进点（我们做的不一样）
+
+- **预览线程重编码 JPEG**：对方的 `detect_node` 在回调里把 JPEG 解码成 numpy 图像，
+  预览线程每帧再 `cv2.imencode` 成 JPEG 推流——每帧多一次解码 + 一次编码（Pi 5 上约
+  10~20 ms，且 JPEG 有二次压缩损失）。我们全程 **MJPG 直通不重编码**，回调里只切
+  引用和拼帧头。
+- **采集分辨率/帧率更低**：对方 640×480@20 fps、每帧 40~52 KB；我们 1280×720@30，
+  每帧 55~60 KB，细节更好；用 `stream_fps` 令牌桶在 20 fps 推流控制带宽。
+- **推理更慢**：对方 YOLO11n PyTorch CPU 180~330 ms（约 3~6 fps）；我们导出
+  YOLOv8n ONNX、ONNX Runtime `imgsz=416` 实测 95~110 ms（约 9.5 fps），CPU 占用更低。
+- **检测框缓存缺少新鲜度信息**：对方直接挂全局缓存；我们帧头带 `det_age_ms` 与
+  `/health.infer_fps`，能判断框滞后多久，前端也能知道检测器是否启用。
+- **网页 IMU 渲染较基础**：我们先做过 GY-521 PCB 建模，后按反馈精简为"几何立方体 +
+  高亮三轴箭头"（更直观、更轻）；并把页面改成黑白灰大字 + 悬浮提示 + Material Web 组件。
+- **公网带宽**：对方跑 640×480@20 fps 带宽压力小；我们保持局域网 1280×720@20 fps 清晰度，
+  公网连接自动降为 8 fps / 640px / 0.5 Mbps 并保留 1 Mbps 隧道余量。
+- **文档与可测性**：补充 16 项 pytest + 26 项前端冒烟 + 实测前后对比表；命令与部署脚本
+  全部保留，方便复现。
+
+### 3. 仍需保留的差异/局限
+
+- 安卓原生 App 与演示视频未做（对方有）；`vision_msgs` 未安装时检测结果不发 ROS 话题
+  （网页画框不受影响），需要的话 `sudo apt install ros-$ROS_DISTRO-vision-msgs`。
+- 对方 README 自述的实测数据（20 fps / 7~50 ms）基于其 640×480@20 链路；我们的 20 fps
+  是 1280×720 解码前直通、检测框异步，两者口径不同，不宜只比单一数字。
+- 双方都受限于 CPU 推理上限（Pi 5 无 NPU）；要更高检测帧率需要量化/小模型或 AI 加速卡。
+
+## 八、快速开始（WSL2）
 
 前提：Windows 11 + WSL2 + **Ubuntu-22.04** 发行版 + 插着 USB 摄像头。
 
@@ -447,9 +710,11 @@ curl -s localhost:8000/health | grep -o '"detector":[a-z]*'
 
 只在**状态跳变**时发，不是每帧一条——看护要的是"有人进来了"，不是推送刷屏。
 
-**开检测后帧率会降，这是设计如此，不是卡住了**：推理 worker 只取最新一帧、不排队
-（`/health` 里的 `dropped` 就是这个差值），所以页面帧率 = **min(采集帧率, 推理帧率)**。
-推理慢于采集时，采集端照常在跑，被合并掉的帧就是 `dropped`。
+**开检测后画面帧率不再下降**：新版把预览与推理解耦，预览按 `stream_fps`（默认 20）独立出帧，
+推理线程只追最新帧、结果异步写入帧头缓存；所以画面保持 20 fps，检测框更新率约等于推理帧率
+（Pi 5 约 9.5 fps），框比画面最多滞后一个推理周期（帧头 `det_age_ms` 可查）。
+`/health` 的 `dropped` 现在是"被 `stream_fps` 节流跳过的帧 + 被新帧覆盖的采集帧"，
+不再表示画面被推理阻塞。
 
 实测（ultralytics 8.4 / torch 2.14）：
 
@@ -457,7 +722,7 @@ curl -s localhost:8000/health | grep -o '"detector":[a-z]*'
 |---|---|---|
 | **GTX 1060 6G（cu126 版 torch）** | **29~32 ms → 可跑满 20 fps 采集** | 约 20 ms |
 | A10-7850K（2014 老四核，纯 CPU） | 565 ms → 1.8 fps | 270 ms → 3.6 fps |
-| Pi 5（CPU） | 5~8 fps | 10~15 fps |
+| Pi 5（CPU，ONNX Runtime） | 5~8 fps（PyTorch 历史值） | **9.5~10 fps**（实测 ~95~110 ms/帧；预览仍 20 fps 不受影响） |
 | Pi 4（CPU） | 2~3 fps | 5 fps 左右 |
 
 判断到底走没走 GPU，别看画面，看 HUD 的 `推理` 毫秒数：**几十毫秒级 = GPU，
@@ -498,7 +763,7 @@ curl -s localhost:8000/health | grep -o '"detector":[a-z]*'
 > | `CUDA driver version is insufficient` | 索引选高了，降一档（cu128 → cu126） |
 
 
-## 五、树莓派部署
+## 九、树莓派部署
 
 两种形态，同一套源码：
 
@@ -539,10 +804,13 @@ bash scripts/pi/cam_ctl.sh url           # 局域网该用哪个地址（含防�
 脚本里的 ROS 路径按 `/opt/ros/*` 探测，**没有写死 humble**：Pi 4 + 22.04(Humble) 与
 Pi 5 + 24.04(Jazzy) 都能直接用。
 
-关于推理：Pi 5 跑 YOLOv8n 大约 5~8 fps（imgsz 640），页面帧率就等于推理帧率。
-想要 30fps 带框，只能上 AI 加速卡，或者把推理放回 PC（模式 A）。
+关于推理：Pi 5 上 YOLOv8n ONNX（imgsz=416）实测 9.5~10 fps（约 95~110 ms/帧），
+**但页面预览仍按 `stream_fps`（默认 20）出流**，检测框异步滞后一个推理周期；想跟满
+30 fps 采集把 `viewer.yaml` 的 `stream_fps` 改 `30.0`。想要 30 fps 都带新鲜框，只能
+上 AI 加速卡，或者把推理放回 PC（模式 A）。当前 Pi 上以用户级 systemd 服务运行
+`usb-cam`、`cam-viewer`、`frpc`，详见 `docs/树莓派部署.md`。
 
-## 六、参数
+## 十、参数
 
 改 `ros2_ws/src/usb_cam_link/config/cam.yaml` 后重启节点即可，不用重新编译。
 
@@ -585,13 +853,33 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | `classes_csv` | `""` | 只检指定类别，如 `"0"` 只看人；留空 = 80 类全检 |
 | `threads` | 4 | torch 线程数，按物理核给 |
 | `port`/`bind` | 8000 / `0.0.0.0` | 改成 `127.0.0.1` 就只允许本机访问 |
+| `stream_fps` | 20.0 | 所有连接预览推流帧率**全局上限**（0 = 每个采集帧都推；容量 2 令牌桶保持约 20 fps）。公网连接另有低带宽上限 8 fps，见下方 WebSocket 查询参数 |
 | `token` | 空 | 空 = 不校验；穿透/映射到公网前必须填 |
 | `device` | `/dev/video0` | `/api/controls` 读写 V4L2 控件用，和采集节点同一个 |
 | `dets_topic` | `/detections` | 检测结果发 `vision_msgs/Detection2DArray` 的话题名；没装 vision_msgs 就不发 |
 | `frame_id` | `camera_optical_frame` | 检测消息的坐标系，和图像一致 |
 | `webhook` | 空 | 人形出现/离开时 POST 一条 JSON；留空不发 |
+| `imu_enabled` | true | 启用 MPU6050（I2C1）姿态采集；false = 完全不碰 I2C，行为和以前一致 |
+| `imu_bus` / `imu_addr` | 1 / 104 | I2C 总线号与地址（104 = `0x68`；AD0 接 3V3 时为 105 = `0x69`） |
+| `imu_hz` | 100.0 | 采样/推送频率（**必须写成浮点**，YAML 里写 100 会被识别成整型导致参数类型报错） |
+| `imu_mock` | false | 无硬件演示：带零漂的仿真姿态，网页仍可看到三轴几何旋转 |
 
-## 七、排障
+`/ws` 查询参数（不改 yaml，按连接生效）：
+
+| 参数 | 说明 |
+|---|---|
+| `lan=1` | 私网页（localhost / 192.168.* / 10.* / 172.16-31.* / *.local）自动带上，20 fps 原始 720p |
+| `mode=low` | 公网页自动带上：8 fps、`maxw=640`、`q=58`；旧页面漏参数时来自回环（frp）的连接也按 low 处理 |
+| `fps` / `maxw` / `q` | 单独覆盖帧率上限 / 最大宽度（0 = 不缩放）/ JPEG 质量（25~90）；如 `?mode=low&fps=6&maxw=480&q=50` |
+
+> **网页顶部「摄像头 / IMU」切换**：IMU 页通过 `ws://<host>:8000/ws/imu` 接收约 100Hz 的
+> JSON 姿态（`roll/pitch/yaw`、`gx/gy/gz`、`ax/ay/az`、`temp`、`still`、`valid`、`calibrating`、`error`），
+> 左侧几何立方体 + X/Y/Z 三轴箭头 + 右侧数值同屏；和图像 WebSocket 同一套 `token`/Cookie 鉴权，
+> `/health` 里的 `imu` 字段免令牌可探活。MPU6050 没接、I2C 没开或没装 `smbus2` 时只在网页
+> 提示"IMU 不可用"，视频链路不受影响；`roll/pitch` 是相对启动校准姿态的增量，`yaw`
+> 无磁力计仅陀螺积分近似。
+
+## 十一、排障
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -628,7 +916,7 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | 跑 `.ps1` 报"表达式或语句中包含意外的标记"、"字符串缺少终止符" | 文件存成了 UTF-8 无 BOM，PowerShell 5.1 按 GBK 解析中文，字节把引号吃掉了 | 用编辑器另存为 **UTF-8 with BOM**；本仓库的 `.ps1` 都带 BOM，改完别丢 |
 | 重启后又要 attach | USB/IP 是会话级 | 正常现象，重跑 `attach_camera.ps1`（可做成开机任务） |
 
-## 八、已知限制
+## 十二、已知限制
 
 - **UVC 免驱摄像头**才能用这条路。非 UVC 设备要写内核模块，不在本项目范围。
 - **同一时刻只能一个进程占用**摄像头，自启服务和手动脚本会打架。
@@ -636,22 +924,33 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 - **端到端延迟需要两端对时**才有意义（`header.stamp` 是采集端时钟）。
   WSL 与树莓派之间可装 `chrony`；同机自测时该值即真实链路延迟。
 - **不做 H.264**。用 JPEG 换的是零插件、零解码延迟，代价是带宽
-  （720p30 MJPG 实测约 2~5 Mbps，浏览器 canvas 直接解，不需要任何播放器）。
+  （720p MJPG 实测约 33~60 KB/帧；局域网 20 fps 约 5~9 Mbps）。公网经 frp 时自动切
+  `mode=low`（8 fps、640px、q58，实测 ~0.48 Mbps），云端 1 Mbps 余量留给 `/health` 与控制请求；
+  需要更高公网画质可调 `stream_fps` 或直接改 low 预设。
+- **检测框异步滞后**：画面不等待推理，但框比画面最多滞后约一个推理周期
+  （Pi 5 约 100 ms + 缓存年龄，帧头 `det_age_ms` 可见），快速运动场景可能看到框略拖后。
+- **IMU 无磁力计**：`yaw` 只能陀螺积分 + 静止回零，长时间会漂移；`roll/pitch` 依赖
+  加速度计，剧烈运动时可能被短时运动加速度干扰。重启/静止约 2 秒重新校准。
+- **前端三轴几何为示意**：立方体是姿态可视化（边长/透视/配色不代表 CAD 尺寸），
+  三轴颜色只用于区分方向；角度以右侧传感器读数为准，不做传感器标定。
+- **vision_msgs 可能未装**：当前 Pi 上未安装 `ros-jazzy-vision-msgs`（apt 源 403），
+  检测结果不发 ROS `/detections` 话题，但网页画框和 `/snapshot.jpg?box=1` 正常。
 - **合成源不是摄像头的替代品**。`scripts/tests/fake_cam.py` 完全不经过 V4L2，
   它跑得通只能证明「ROS 2 → 推流 → 前端」没问题，**不能**证明采集层没问题。
   它的定位是"隔离变量"和"演示兜底"，不是绕过硬件。
 
-## 九、文档
+## 十三、文档
 
 | 文档 | 内容 |
 |---|---|
 | [`docs/设计说明.md`](docs/设计说明.md) | V4L2 八步细节、每条取舍的实测依据、与参考项目的差异 |
+| [`docs/界面设计规范.md`](docs/界面设计规范.md) | 网页 UI 四条硬性规则（黑白灰 / 大圆字 / 悬浮提示 / Material Web）与实现约定 |
 | [`docs/树莓派部署.md`](docs/树莓派部署.md) | Pi 5 上电即出画面、局域网浏览器访问、自启与排错 |
 | [`docs/环境配置清单.md`](docs/环境配置清单.md) | 版本清单、WSL 与树莓派的配置差异、启动命令 |
 | [`docs/验收记录.md`](docs/验收记录.md) | 每条怎么验、看到什么算过；含不通过项与复现命令 |
 | [`docs/常用命令.md`](docs/常用命令.md) | **日常只用这一页**：编译/体检/运行/抓帧/对焦/诊断的现成命令 |
 
-## 十、参考
+## 十四、参考
 
 架构与多条实测结论来自 [ros2-yolo-vision-link](https://github.com/FFFantasy11/ros2-yolo-vision-link)（Ubuntu 24.04 / ROS 2 Jazzy / 树莓派 5）。
 本项目按 Ubuntu 22.04 + ROS 2 Humble + WSL2 重做，采集层由 OpenCV `VideoCapture`
@@ -665,17 +964,28 @@ MIT
 
 ## English
 
-A real-time vision pipeline: **USB camera → V4L2 → ROS 2 → (optional) YOLOv8 → browser**.
+A real-time vision + attitude pipeline: **USB camera → V4L2 → ROS 2 → (optional) YOLOv8n → WebSocket → browser + MPU6050 3D view**.
 
-A C++ node captures from any UVC camera through raw V4L2 ioctls (`S_FMT` / `REQBUFS` /
-`mmap` / `QBUF` / `STREAMON` / `DQBUF`), converts frames to JPEG (MJPG modules pass
-through without re-encoding) and publishes `sensor_msgs/CompressedImage` with
-`BEST_EFFORT + KEEP_LAST(1)`, so the queue can never build up. A Python node subscribes,
-optionally runs YOLOv8n on the latest frame only (no queuing), and pushes the original
-frame plus vector boxes to the browser over `[4B length][JSON header][JPEG]` WebSocket.
+A C++ node captures any UVC camera through raw V4L2 ioctls (`S_FMT` / `REQBUFS` /
+`mmap` / `QBUF` / `STREAMON` / `DQBUF`), passes MJPG frames through without re-encoding
+and publishes `sensor_msgs/CompressedImage` with `BEST_EFFORT + KEEP_LAST(1)`. A Python
+node (**three decoupled paths**) writes a preview frame immediately in the ROS callback,
+runs YOLOv8n ONNX (416) asynchronously in a separate inference thread (results go into a
+detection cache), and serves HTTP + WebSocket (`/ws` image frames with `[4B length][JSON
+header][JPEG]` + vector boxes; `/ws/imu` independent ~100 Hz JSON attitude stream).
 
-Measured on Ubuntu 22.04, 1280×720 @ 20 fps, ~57 KB/frame (~9 Mbps), YOLOv8n at
-**29~32 ms/frame** on a GTX 1060 (565 ms on CPU). Client needs nothing but a browser.
+On Raspberry Pi 5 (8 GB, Ubuntu 24.04, ROS 2 Jazzy) measured with 1280×720@30 MJPG:
+preview **~20 fps** (decoupled from inference), YOLOv8n ONNX416 **~95–110 ms/frame**
+(~9.5 fps), `lat_ms` average ~2 ms (capture timestamp → node), detection boxes async
+with `det_age_ms` visible in the frame header; MPU6050 (I2C1) runs at **~95 Hz** with
+Kalman filtering and an independent `/ws/imu` channel. The web UI has a camera view and
+an IMU view with a hand-built Canvas 2D geometric cube and three highlighted axes (X red /
+Y green / Z blue) that follow roll/pitch/yaw. The UI uses a black/white/gray palette, large
+rounded Nunito typography, hover tooltips for all hints, and locally bundled Google
+Material Web components (`md-tabs`, icon buttons, dialog, progress). Public connections
+through frp automatically switch to a low-bandwidth mode (~8 fps, 640px JPEG, ~0.5 Mbps)
+while LAN keeps 20 fps 1280×720.
+See [`docs/树莓派部署.md`](docs/树莓派部署.md) and the Chinese sections above for details.
 
 ```bash
 bash scripts/wsl/02_run_cam.sh              # terminal A: capture
