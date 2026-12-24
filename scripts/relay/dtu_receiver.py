@@ -115,6 +115,7 @@ class Store:
                 'latest_at': round(self.latest_at, 3),
                 'age_s': round(time.time() - self.latest_at, 2)
                 if self.latest_at else None,
+                'clients': self.clients,
                 'last_peer': self.last_peer,
                 'latest': self.latest,
             }
@@ -175,53 +176,55 @@ PAGE = """<!doctype html>
 <title>4G 遥测 · Y100E</title>
 <style>
  :root{color-scheme:light dark}
- body{margin:0;padding:24px;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
-      background:#f5f7fa;color:#1f2937}
- .wrap{max-width:860px;margin:0 auto}
- h1{font-size:20px;margin:0 0 4px}
- .sub{color:#6b7280;font-size:13px;margin-bottom:16px}
- .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
- .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:14px 16px}
- .card .k{font-size:12px;color:#6b7280}
- .card .v{font-size:22px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
- pre{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:14px 16px;
-     overflow:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}
+ *{box-sizing:border-box}
+ body{margin:0;padding:28px 20px 40px;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+      background:#fff;color:#111}
+ .wrap{max-width:900px;margin:0 auto}
+ h1{font-size:22px;font-weight:700;letter-spacing:.01em;margin:0 0 20px}
+ .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+ .card{background:#fafafa;border:1px solid #e6e6e6;border-radius:12px;padding:16px 18px}
+ .card .k{font-size:13px;color:#666;margin-bottom:4px}
+ .card .v{font-size:28px;font-weight:700;color:#111;font-variant-numeric:tabular-nums;
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .empty{grid-column:1/-1;color:#888;padding:24px 0;font-size:15px}
+ @media (max-width:640px){
+  body{padding:20px 14px 28px}
+  h1{font-size:20px;margin-bottom:14px}
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .card{padding:13px 14px}
+  .card .v{font-size:23px}
+ }
  @media (prefers-color-scheme:dark){
-  body{background:#0f172a;color:#e2e8f0}
-  .sub,.card .k{color:#94a3b8}
-  .card,pre{background:#1e293b;border-color:#334155}
+  body{background:#0a0a0a;color:#f5f5f5}
+  .card{background:#161616;border-color:#2c2c2c}
+  .card .k{color:#9a9a9a}
+  .card .v{color:#f5f5f5}
+  .empty{color:#7a7a7a}
  }
 </style></head><body><div class="wrap">
-<h1>4G 遥测（Y100E DTU）</h1>
-<div class="sub" id="sub">加载中…</div>
-<div class="cards" id="cards"></div>
-<pre id="json">{}</pre>
+<h1>4G 遥测 · 视觉感知终端</h1>
+<div class="cards" id="cards"><div class="empty">等待数据…</div></div>
 </div>
 <script>
-const LABELS = {
-  roll:'横滚 Roll (°)', pitch:'俯仰 Pitch (°)', yaw:'航向 Yaw (°)',
-  temp:'芯片温度 (°C)', ir_obj:'红外物体温度 (°C)', ir_amb:'红外环境温度 (°C)',
-  hz:'姿态采样 (Hz)', ir_valid:'红外在线', valid:'姿态有效'
-};
+const LABELS = [
+  ['roll','横滚 Roll (°)'], ['pitch','俯仰 Pitch (°)'], ['yaw','航向 Yaw (°)'],
+  ['temp','芯片温度 (°C)'], ['ir_obj','红外物体温度 (°C)'], ['ir_amb','红外环境温度 (°C)'],
+  ['hz','姿态采样 (Hz)'], ['valid','姿态有效'], ['ir_valid','红外在线']
+];
 function fmt(v){ return typeof v==='number' ? (Math.round(v*100)/100) : String(v); }
 async function tick(){
+  const box = document.getElementById('cards');
   try{
     const r = await fetch('/latest.json', {cache:'no-store'});
     const s = await r.json();
-    const age = s.age_s;
-    document.getElementById('sub').textContent =
-      `累计 ${s.count} 帧 · 当前连接 ${s.clients} · ` +
-      (age==null ? '尚未收到数据' : `最新一帧 ${age}s 前`) +
-      (s.last_peer ? ` · 来源 ${s.last_peer}` : '');
     const d = s.latest || {};
-    const keys = Object.keys(LABELS).filter(k => k in d);
-    document.getElementById('cards').innerHTML = keys.map(k =>
-      `<div class="card"><div class="k">${LABELS[k]}</div>` +
+    const rows = LABELS.filter(([k]) => k in d);
+    if(!rows.length){ box.innerHTML = '<div class="empty">等待数据…</div>'; return; }
+    box.innerHTML = rows.map(([k,label]) =>
+      `<div class="card"><div class="k">${label}</div>` +
       `<div class="v">${fmt(d[k])}</div></div>`).join('');
-    document.getElementById('json').textContent =
-      JSON.stringify(s.latest, null, 2) || '(还没有收到数据)';
   }catch(e){
-    document.getElementById('sub').textContent = '连不上接收端：' + e;
+    box.innerHTML = '<div class="empty">连接中断，正在重试…</div>';
   }
 }
 tick(); setInterval(tick, 1000);
