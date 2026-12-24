@@ -23,7 +23,20 @@ CMD_LIST = [
     ('csq', 'config,get,csq'),
     ('firmwarever', 'config,get,firmwarever'),
     ('apn', 'config,get,apn'),
+    # 网络通道当前实际生效的参数（排查"灯闪但云端没数据"最关键：常发现连的是测试服务器）
+    ('ssta', 'config,get,ssta'),
+    ('netstatus', 'config,get,netstatus,1'),
+    ('netchaninfo', 'config,get,netchaninfo,1'),
 ]
+
+SSTA_HINT = {
+    '0': '系统空闲',
+    '1': '不识别 SIM 卡',
+    '2': '识别卡但没有网络',
+    '3': '网络正常，但还没连上服务器',
+    '4': '网络正常，且已连上服务器',
+    '5': '设备未初始化',
+}
 
 CSQ_HINT = {
     '99': '无信号/不可测：查 4G 天线是否接在 4G 口、是否在窗边，以及供电是否足够',
@@ -86,6 +99,25 @@ def main():
             print('NET 灯 100ms 快闪 = SIM 已识别但注册不上网络：优先查 4G 天线、位置、供电、卡状态')
     else:
         print('没有任何回显：确认 USB-TTL 的 TX/RX 交叉、GND 共地、波特率 115200、模块已开机')
+
+    ssta = result.get('ssta', '').split(',')[-1] if result.get('ssta') else ''
+    if ssta:
+        print(f'设备状态 ssta={ssta}（{SSTA_HINT.get(ssta, "未知")}）')
+    status = result.get('netstatus', '').split(',')[-1] if result.get('netstatus') else ''
+    if status:
+        print(f'通道1 连接状态 netstatus={status}（1=已连上服务器，0=未连接）')
+    info = result.get('netchaninfo', '')
+    if info and ',ok,' in info:
+        fields = info.split(',ok,', 1)[1].split(',')
+        proto = fields[0] if fields else '?'
+        if proto == 'tcp' and len(fields) >= 8:
+            print(f'通道1 配置：{proto} 串口={fields[1]} 心跳={fields[2]} '
+                  f'服务器={fields[6]}:{fields[7]}')
+        else:
+            print(f'通道1 配置原文：{fields[:9]}')
+        if proto != 'tcp' or '8.219.255.21' not in info:
+            print('⚠️ 当前通道不是 TCP 指向 8.219.255.21:9000：'
+                  '检查 DTU 平台参数是否保存并下发了，或按文档 §4.2 用串口直配')
 
 
 if __name__ == '__main__':

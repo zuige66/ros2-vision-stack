@@ -214,7 +214,7 @@ python3 ~/usb-cam-link/scripts/pi/dtu_probe.py
 systemctl --user start dtu-uplink
 ```
 
-2026-12-24 21:25 实测输出：
+2026-12-24 21:25 实测输出（当时无信号）：
 
 ```
 imei        <- config,imei,ok,866965080255190
@@ -224,10 +224,61 @@ firmwarever <- config,firmwarever,ok,YED_DTU3_1.1.21
 apn         <- config,apn,ok,0,,,,0
 ```
 
+21:40 复测已恢复信号，并增加读取网络通道实际配置（定位"灯闪但云端没数据"的关键）：
+
+```
+csq          <- config,csq,ok,23
+ssta         <- config,ssta,ok,4          # 4=网络正常且已连上服务器
+netstatus    <- config,netstatus,ok,1     # 通道1 已连接
+netchaninfo  <- config,netchaninfo,ok,tcp,uart,0,1,hello,60,8.219.255.21,9000,0,0,0,0,0,0,0,0
+```
+
 - **CSQ 99 = 无信号/信号不可测**（0~31 正常，99 异常），APN `0,,,,0` 表示自动获取。
 - 此时 NET 灯 100 ms 快闪的含义就是：SIM 可读（能读到 ICCID），但**注册不上 4G 网络**。
   按 §6「NET LED 快速闪烁」逐项查天线/位置/供电/卡状态；修好后 CSQ 会变成 20~31，
-  NET 灯转 500 ms 慢闪（已注册、待连服务器）→ 1 s 慢闪（已连上 `8.219.255.21:9000`）。
+  NET 灯转 500 ms 慢闪（已注册、待连服务器）→ 1 s 慢闪（已连上服务器）。
+- `netchaninfo` 里第 1 段是协议（`tcp`/`http`…），tcp 时依次为
+  `串口,心跳开关,心跳类型,心跳数据,间隔,服务器地址,端口`。
+- 模块已连上云端时跑 `dtu_probe.py`，串口发的 `config,get,...` 命令也会被透传到服务器，
+  云端 `bad` 计数 +1（只记到 JSONL 的 `raw`，不影响 `latest` 和网页）。
+
+### 4.2 串口直配通道（平台参数没下发时兜底）
+
+排查时发现：模块 NET 灯 1 s 慢闪（已连上"服务器"）、`ssta=4`、`netstatus=1`，
+但云端 `count` 一直不动。`netchaninfo` 显示通道 1 实际连的是**出厂默认测试地址**
+`http://test.yinerda.com:1000`（HTTP）——说明在 `dtu.yinerda.com` 保存的分组参数
+没有下发到模块（`paramsrc` 仍是 web 且拉到的还是旧参数）。
+
+不用等平台，可直接通过 USB-TTL 串口改（`scripts/pi/dtu_config_tcp.py`）：
+
+```bash
+systemctl --user stop dtu-uplink
+python3 ~/usb-cam-link/scripts/pi/dtu_config_tcp.py
+# 等 25 秒（模块保存后自动重启、重新注册 4G 并连服务器）
+python3 ~/usb-cam-link/scripts/pi/dtu_probe.py   # 应看到 ssta=4、netstatus=1、tcp 8.219.255.21:9000
+systemctl --user start dtu-uplink
+```
+
+脚本等价于依次发（`\r\n` 结尾）：
+
+```
+config,set,paramsrc,1                                        # 参数源=串口，重启后不被平台旧参数覆盖
+config,set,tcp,1,uart,0,1,hello,60,8.219.255.21,9000,0,0,0,0,0,0,0,0
+config,set,dcache,1                                          # 新连接清缓存，断线重连不重发旧帧
+config,set,save                                              # 保存并自动重启
+```
+
+- `tcp` 参数顺序：通道 ID、绑定串口、心跳开关(0 关)、心跳类型、心跳数据、间隔秒、
+  服务器地址、端口、前置/后置/注册包各两段（0=不发）、IPv6(0)、SSL(0)。
+- **心跳建议关**：DTU 心跳是无换行的裸字节，会粘在 JSON 行前（`hello{...}`）导致坏帧；
+  Pi 端 2 Hz 上行本身就能保活。接收端 `dtu_receiver.py` 也已兼容这种前缀（从 `{` 重新解析）。
+- `paramsrc=1` 后设备只认串口参数、不再自动拉平台参数；以后想改回平台管理，
+  在平台保存参数后串口发 `config,set,paramsrc,2\r\n` + `config,set,save\r\n`。
+
+> 2026-12-24 21:41 直配后验证：模块重启 20 余秒后 `ssta=4 / netstatus=1`，
+> 云主机立刻收到来自 4G 运营商地址（`111.55.204.229` / `223.104.83.39`）的每帧 2 Hz JSON：
+> `valid=true, roll=-0.01, pitch=0.56, yaw=76.67, ir_valid=true, ir_obj=22.93, ir_amb=23.41`，
+> `bad=0`，公网 `http://8.219.255.21:9001/` 状态页数据正常。
 
 ## 5. 已做的验证（2026-12-24）
 
@@ -240,14 +291,14 @@ apn         <- config,apn,ok,0,,,,0
 | Pi 持续发送（dtu-uplink 服务，2 Hz） | **已运行**：日志 `[serial] 已打开 /dev/ttyUSB0 @ 115200`；每帧含 `valid/ir_valid/ir_obj/ir_amb` 等 |
 | Y100E 串口链路（USB-TTL） | **通过**：`dtu_probe.py` 读到 IMEI `866965080255190`、ICCID `898604781024C0139493`、固件 `YED_DTU3_1.1.21`、APN `0,,,,0`；说明供电/开机/TX-RX 接线正确 |
 | 4G 注册 | **已通**（21:28 复测）：`CSQ=24`（良好），SIM/天线/位置已解决 |
-| Y100E → 云端遥测 | **未通**：`CSQ=24` 但云主机 `count` 仍为 6、无 4G 来源连接；需核对 `dtu.yinerda.com` 平台 IMEI/参数（115200 8N1 / TCP / `8.219.255.21` / `9000`）、保存后**断电重启**等 20~30 s，以及 NET 灯是否从 500 ms 慢闪变为 1 s 慢闪 |
+| Y100E 实机 → 云端遥测 | **已通**（21:41）：定位到模块原先连默认 `http://test.yinerda.com:1000`；串口直配为 `tcp 8.219.255.21:9000`（关心跳、开 dcache、paramsrc=1）并保存重启后，云主机收到 4G 来源（`223.104.83.39`）2 Hz JSON，`bad=0`，公网 `http://8.219.255.21:9001/` 实时显示 `valid=true, roll/pitch/yaw, ir_valid=true, ir_obj≈22.9, ir_amb≈23.5` |
 
 ## 6. 排障速查
 
 | 现象 | 处理 |
 |---|---|
 | 浏览器/`nc` 连 9000、9001 超时 | 阿里云安全组未放行：按 §2.1 加 TCP `9000/9001` 入方向规则 |
-| 云端一直收不到数据，但 DTU 平台显示在线 | 看 NET LED：1 s 慢闪才表示连上服务器；500 ms 慢闪说明平台里地址/端口没配对，改完要**断电重启**拉参数 |
+| 云端一直收不到数据，但 DTU 平台显示在线 | 看 NET LED：1 s 慢闪才表示连上服务器；500 ms 慢闪说明平台里地址/端口没配对，改完要**断电重启**拉参数；1 s 慢闪却没数据 → 先跑 `dtu_probe.py` 看 `netchaninfo` 是不是还连着默认 `test.yinerda.com`，是就按 §4.2 串口直配 |
 | NET LED 5 s 亮 5 s 灭 | SIM 不识别：断电重插、确认 4G 卡未欠费 |
 | NET LED 100 ms 快闪 | 没注册上 4G：接好 4G 天线、换位置/换卡，确认频段（B1/B3/B5/B8/B34/B38/B39/B40/B41） |
 | `/dev/ttyUSB0` 不存在 | USB-TTL 没插好/插错口；`dmesg \| tail` 看是否识别出 `ch341`；底板自带 USB 口的话确认是否插在 Pi 上 |

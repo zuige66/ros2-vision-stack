@@ -65,15 +65,29 @@ class Store:
                 os.replace(src, dst)
 
     def add(self, peer, line):
-        """收到一行（已去掉换行）：能解析成 JSON 就存结构，否则存原文。"""
+        """收到一行（已去掉换行）：能解析成 JSON 就存结构，否则存原文。
+
+        DTU 的心跳包/注册包可能和 JSON 粘在同一行（如 ``hello{...}``）：
+        从第一个 ``{`` 再尝试解析一次，避免整帧被算成坏数据或丢掉。
+        """
         now = time.time()
+        data = None
         try:
             data = json.loads(line)
-            rec = {'ts': round(now, 3), 'peer': peer, 'data': data}
             ok = True
         except (ValueError, TypeError):
-            rec = {'ts': round(now, 3), 'peer': peer, 'raw': line}
             ok = False
+            idx = line.find('{')
+            if idx > 0:
+                try:
+                    data = json.loads(line[idx:])
+                    ok = True
+                except (ValueError, TypeError):
+                    ok = False
+        if ok:
+            rec = {'ts': round(now, 3), 'peer': peer, 'data': data}
+        else:
+            rec = {'ts': round(now, 3), 'peer': peer, 'raw': line}
         with self.lock:
             self.count += 1
             if ok:
