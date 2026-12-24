@@ -1,6 +1,6 @@
 <div align="center">
 
-# 远程画面
+# 视觉感知终端
 
 **摄像头 → V4L2 → ROS 2 →（可选）YOLOv8 ONNX → WebSocket → 浏览器 / Android App**
 
@@ -32,7 +32,7 @@ GIF 动图（8 fps / 420px，约 4.3 MB，循环播放）可直接在网页查�
 ## 这是什么
 
 一台 Ubuntu / 树莓派接 USB 摄像头采集，可选跑 YOLOv8（ONNX Runtime）把画面里的东西认出来，
-浏览器和家属手机上的「远程画面」App 都能实时看到画面与检测框；板载 I2C 另接
+浏览器和家属手机上的「视觉感知终端」App 都能实时看到画面与检测框；板载 I2C 另接
 MPU-6050 与 MLX-90614，网页可切到「传感器」页看 3D 姿态、角速度/加速度与红外温度。
 公网靠 frp 转发一个端口，云主机只跑 frps，不存项目代码也不存帧。
 
@@ -65,7 +65,7 @@ MPU-6050 与 MLX-90614，网页可切到「传感器」页看 3D 姿态、角速
 | `usb_cam_link` | Ubuntu / Pi | **C++** | V4L2 `mmap` 取帧 → MJPG 直通 → 发布 `CompressedImage`；固定曝光/增益；断线/卡死重连 |
 | `cam_viewer` | Ubuntu / Pi | **Python** | 订阅图像 → 三线程（回调 / ONNX 推理 / aiohttp）→ `/ws` 推图、`/ws/imu` 推姿态与红外；HTTP 页面/健康/快照/调参 |
 | `frps` / `frpc` | 云主机 / 设备 | Go | 只转发 18000 端口；云主机上没有项目代码，也不存帧 |
-| 远程画面 App | 家属手机 | **Kotlin** | WebView 嵌页面，原生补导航/设置/关于与截图录像落盘 |
+| 视觉感知终端 App | 家属手机 | **Kotlin** | WebView 嵌页面，原生补导航/设置/关于与截图录像落盘 |
 
 **为什么不会积压**：话题 QoS 用 `BEST_EFFORT + KEEP_LAST(1)`，只保留最新一帧；
 `cam_viewer` 内部单槽覆盖 `_raw`，WebSocket 按 `_version` 去重，只发最新帧。
@@ -82,7 +82,7 @@ MPU-6050 与 MLX-90614，网页可切到「传感器」页看 3D 姿态、角速
 
 ```
 .
-├── android/      远程画面 App（Compose + WebView 壳，包名 com.example.remoteview）
+├── android/      视觉感知终端 App（Compose + WebView 壳，包名 com.example.remoteview）
 ├── ros2_ws/      ROS 2 工作区：usb_cam_link（采集）、cam_viewer（网页/检测/传感器）
 ├── scripts/      WSL / 树莓派 / PC 的启动、部署、体检脚本
 ├── docs/         技术原理、方案、部署、验收记录、常用命令、图片
@@ -286,6 +286,7 @@ http://8.219.255.21:18000/?token=<见 viewer.yaml>
 | [`docs/跨网访问.md`](docs/跨网访问.md) | frp 穿透与公网访问 |
 | [`docs/验收记录.md`](docs/验收记录.md) | 实测数据与复现命令 |
 | [`docs/界面设计规范.md`](docs/界面设计规范.md) | 界面与传感器页两张卡片的设计约束 |
+| [`docs/Y100E_4G_DTU接入.md`](docs/Y100E_4G_DTU接入.md) | 银尔达 Y100E（Air780E）Cat.1 DTU 与测试底板接线、配置、接 Pi 串口的方法 |
 
 ## 已知限制
 

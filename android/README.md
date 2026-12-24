@@ -1,6 +1,6 @@
 <div align="center">
 
-# 远程画面 · Android
+# 视觉感知终端 · Android
 
 家属端安卓壳应用：把网页播放器装进 WebView，补上导航、设置、断线重连和关于页。
 

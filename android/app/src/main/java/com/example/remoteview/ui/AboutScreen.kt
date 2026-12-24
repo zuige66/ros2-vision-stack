@@ -313,7 +313,7 @@ fun AboutScreen() {
                     modifier = Modifier.size(96.dp),
                 )
                 Text(
-                    "远程画面",
+                    "视觉感知终端",
                     modifier = Modifier.padding(top = 18.dp),
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
