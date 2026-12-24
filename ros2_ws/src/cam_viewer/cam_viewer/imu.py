@@ -498,8 +498,32 @@ class ImuReader(threading.Thread):
             self._state['t'] = round(time.time(), 3)
             self._seq += 1
 
+    def _mark_bus_down(self, error):
+        """姿态读取失败：I2C 总线异常时红外也暂停，清掉旧值避免前端显示过期温度。"""
+        if self._thermo is not None:
+            try:
+                self._thermo.close()
+            except Exception:  # noqa: BLE001 - 关句柄失败不掩盖原错误
+                pass
+            self._thermo = None
+        self._ir_state = {
+            'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+            'ir_error': 'I²C 总线异常，红外暂停',
+        }
+        self._publish(
+            valid=False, calibrating=False, still=False,
+            error=error, **self._ir_state)
+
     def _open(self):
-        self._publish(calibrating=True, valid=False, error='', still=False)
+        # 重新打开期间红外也暂停：清掉旧温度，避免前端把上次读数当实时值
+        self._thermo = None
+        self._ir_state = {
+            'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+            'ir_error': 'disabled' if not self.ir_enabled else '',
+        }
+        self._publish(
+            calibrating=True, valid=False, error='', still=False,
+            **self._ir_state)
         sensor = MPU6050(
             bus=self.bus, addr=self.addr, mock=self.mock, dlpf=self.dlpf)
         try:
@@ -527,13 +551,8 @@ class ImuReader(threading.Thread):
             calibrating=False, valid=False, error='',
             mock=self.mock, filter=self.filter_name)
         # 红外测温尝试打开：失败只记 ir_error，姿态链路照常
-        self._thermo = None
         self._ir_next_t = 0.0
         self._ir_retry_t = 0.0
-        self._ir_state = {
-            'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
-            'ir_error': 'disabled' if not self.ir_enabled else '',
-        }
         if self.ir_enabled:
             self._try_open_ir()
         self._publish(**self._ir_state)
@@ -666,8 +685,7 @@ class ImuReader(threading.Thread):
                 try:
                     self._open()
                 except Exception as exc:  # noqa: BLE001 - 硬件问题不能拖垮节点
-                    self._publish(
-                        valid=False, calibrating=False, error=str(exc))
+                    self._mark_bus_down(str(exc))
                     self._stop_ev.wait(2.0)
                     continue
             t0 = time.monotonic()
@@ -680,14 +698,8 @@ class ImuReader(threading.Thread):
                 except Exception:  # noqa: BLE001
                     pass
                 self._sensor = None
-                if self._thermo is not None:
-                    try:
-                        self._thermo.close()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    self._thermo = None
                 self._ir_retry_t = 0.0
-                self._publish(valid=False, error=f'读取失败：{exc}')
+                self._mark_bus_down(f'读取失败：{exc}')
                 self._stop_ev.wait(1.0)
                 continue
             delay = max(0.0, 1.0 / self.rate - (time.monotonic() - t0))

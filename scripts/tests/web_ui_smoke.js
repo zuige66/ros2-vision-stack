@@ -282,6 +282,28 @@ function check(name, cond, extra) {
   check('红外提示带出错误原因',
     /MLX90614/.test(getEl('ir-card').getAttribute('data-tip') || ''));
 
+  // I2C 总线超时（Errno 110）：姿态和红外都要标不可用，不能继续显示旧红外温度
+  await new Promise((r) => setTimeout(r, 70));
+  FakeWS.last.onmessage({
+    data: JSON.stringify({
+      valid: false, calibrating: false, still: false,
+      error: '[Errno 110] Connection timed out',
+      roll: 12.34, pitch: -5.6, yaw: 1.2,
+      gx: 0.1, gy: 0.2, gz: 0.3, ax: 0.0, ay: 0.0, az: 9.8,
+      temp: 36.7, hz: 99.5,
+      ir_valid: false, ir_obj: 0.0, ir_amb: 0.0, ir_error: 'I²C 总线异常，红外暂停',
+    }),
+  });
+  check('总线超时状态翻译为可读提示并保留原始错误',
+    getEl('imu-status').textContent === '不可用：I²C 总线超时（检查接线/供电）'
+    && /Errno 110/.test(getEl('imu-status').title || ''),
+    getEl('imu-status').textContent + ' | ' + getEl('imu-status').title);
+  check('总线超时时姿态数值清空', getEl('imu-roll').textContent === '--', getEl('imu-roll').textContent);
+  check('总线超时时红外不再显示旧温度',
+    getEl('ir-state').textContent === '不可用' && getEl('ir-obj').textContent === '--'
+    && /红外暂停/.test(getEl('ir-card').getAttribute('data-tip') || ''),
+    getEl('ir-state').textContent + '/' + getEl('ir-obj').textContent);
+
   // 回到摄像头视图：IMU 面板收起，重新连接 /ws
   getEl('tab-camera').fire('click');
   check('切回摄像头面板隐藏', getEl('imu-panel').hidden === true);

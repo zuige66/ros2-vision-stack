@@ -239,7 +239,8 @@ apn         <- config,apn,ok,0,,,,0
 | USB-TTL 识别 | **通过**：Pi 出现 `/dev/ttyUSB0`（CH340 `1a86:7523`）；用户级服务加入 `dialout` 后仍因用户级 systemd 未继承附加组报 EACCES，已加 udev 规则 `0666` 修复，`dtu-uplink.service` active 并打开串口 |
 | Pi 持续发送（dtu-uplink 服务，2 Hz） | **已运行**：日志 `[serial] 已打开 /dev/ttyUSB0 @ 115200`；每帧含 `valid/ir_valid/ir_obj/ir_amb` 等 |
 | Y100E 串口链路（USB-TTL） | **通过**：`dtu_probe.py` 读到 IMEI `866965080255190`、ICCID `898604781024C0139493`、固件 `YED_DTU3_1.1.21`、APN `0,,,,0`；说明供电/开机/TX-RX 接线正确 |
-| 4G 注册 | **未通（定位到原因）**：NET 灯 100 ms 快闪 + `CSQ=99`，SIM 可读但无信号/注册不上；云端 `count` 仍为 6，无 4G 来源连接。待查 4G 天线（4G 口/窗边）、独立供电、SIM 卡状态 |
+| 4G 注册 | **已通**（21:28 复测）：`CSQ=24`（良好），SIM/天线/位置已解决 |
+| Y100E → 云端遥测 | **未通**：`CSQ=24` 但云主机 `count` 仍为 6、无 4G 来源连接；需核对 `dtu.yinerda.com` 平台 IMEI/参数（115200 8N1 / TCP / `8.219.255.21` / `9000`）、保存后**断电重启**等 20~30 s，以及 NET 灯是否从 500 ms 慢闪变为 1 s 慢闪 |
 
 ## 6. 排障速查
 

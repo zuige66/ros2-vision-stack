@@ -301,3 +301,17 @@ def test_mpu_open_failure_closes_bus_fd(monkeypatch):
     with pytest.raises(OSError):
         MPU6050(bus=1, addr=0x68, mock=False)
     assert state['closed'] == 1
+
+
+def test_bus_down_clears_stale_ir_state():
+    """姿态 I2C 读取失败时必须把红外也标为不可用，避免网页继续显示旧温度。"""
+    r = ImuReader(rate=100.0, mock=True, ir_mock=True)
+    r._publish(valid=True, ir_valid=True, ir_obj=25.0, ir_amb=24.0,
+               ir_error='', error='')
+    r._ir_state = {'ir_valid': True, 'ir_obj': 25.0, 'ir_amb': 24.0,
+                   'ir_error': ''}
+    r._mark_bus_down('[Errno 110] Connection timed out')
+    st, _ = r.snapshot()
+    assert not st['valid'] and st['error'].startswith('[Errno 110]')
+    assert not st['ir_valid'] and st['ir_obj'] == 0.0
+    assert '红外暂停' in st['ir_error']

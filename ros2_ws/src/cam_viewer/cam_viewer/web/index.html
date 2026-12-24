@@ -554,9 +554,19 @@
     justify-content: space-between;
     gap: 14px;
     padding: 0 2px 2px;
+    min-width: 0;
   }
-  .imu-title { font-size: 28px; font-weight: 800; letter-spacing: .01em; }
+  .imu-title {
+    flex: 0 0 auto;
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: .01em;
+    white-space: nowrap;
+  }
   .imu-state {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     padding: 8px 18px;
     border: 1px solid var(--line-strong);
     border-radius: 999px;
@@ -564,6 +574,14 @@
     font-size: 16px;
     font-weight: 800;
     color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .imu-state b {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
   #imu-status.bad { color: var(--muted); }
@@ -762,6 +780,8 @@
       gap: 12px;
     }
     .imu-title { font-size: 24px; }
+    .imu-head { gap: 10px; }
+    .imu-state { padding: 6px 14px; font-size: 14px; }
     .sensor-card { padding: 16px 18px; border-radius: 20px; }
     .card-title { font-size: 18px; }
     .imu-angle { padding: 12px 0; }
@@ -1899,7 +1919,7 @@
     if (!imuCur || !imuCur.valid) {
       let msg = '等待传感器数据…';
       if (imuCur && imuCur.error === 'imu_disabled') msg = '传感器未启用（viewer.yaml: imu_enabled）';
-      else if (imuCur && imuCur.error) msg = '传感器不可用：' + imuCur.error;
+      else if (imuCur && imuCur.error) msg = '传感器不可用：' + friendlyImuErr(imuCur.error);
       else if (imuCur && imuCur.calibrating) msg = '传感器校准中，请保持静止…';
       else if (imuAge && now - imuAge > 5000) msg = '传感器数据超时，正在重连…';
       c.fillStyle = '#f5f5f5';
@@ -2007,7 +2027,14 @@
       bad = true;
       tip += ' · ' + d.ir_error;
     } else if (!d.ir_valid) {
-      msg = '等待数据…';
+      if (d.error) {
+        // 总线/姿态读取失败时红外暂停：不要继续显示上一次的旧温度
+        msg = '不可用';
+        bad = true;
+        tip += ' · 姿态读取失败，红外暂停';
+      } else {
+        msg = '等待数据…';
+      }
     } else {
       msg = '在线';
     }
@@ -2026,6 +2053,15 @@
     }
   }
 
+  // 把底层 I2C 错误翻译成一句人能看懂的状态；原始错误留在 title 里可悬停/长按查看
+  function friendlyImuErr(err) {
+    const s = String(err || '');
+    if (/Errno 110|timed out|超时/i.test(s)) return 'I²C 总线超时（检查接线/供电）';
+    if (/Errno 121|Remote I\/O/i.test(s)) return '传感器无应答（检查接线）';
+    if (/Errno 6|No such device/i.test(s)) return '传感器未检测到（检查接线）';
+    return s.replace(/^读取失败：/, '');
+  }
+
   function paintImuDom() {
     const d = imuPending;
     if (!d) return;
@@ -2033,11 +2069,13 @@
     imuDomAt = performance.now();
     const st = imuEl.status;
     st.classList.remove('bad');
+    st.title = '';
     if (d.error === 'imu_disabled') {
       st.textContent = '传感器未启用';
       st.classList.add('bad');
     } else if (d.error) {
-      st.textContent = '不可用：' + d.error;
+      st.textContent = '不可用：' + friendlyImuErr(d.error);
+      st.title = d.error;
       st.classList.add('bad');
     } else if (d.calibrating) {
       st.textContent = '校准中（保持静止）…';
