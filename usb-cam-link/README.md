@@ -329,7 +329,9 @@ usb-cam-link/
 
 **红外测温：MLX90614**（GY-906 等 4 脚模块，地址 `0x5A`，参数 `ir_addr: 90`），与 MPU6050 **共用 I2C1**：
 `VCC→3V3(pin1)`、`GND→GND(pin6)`、`SDA→GPIO2(pin3)`、`SCL→GPIO3(pin5)`（SDA/SCL 直接并联，地址不冲突）。
-读温走 SMBus（100kHz）：寄存器 `0x06` 物体温度、`0x08` 环境温度，`°C = raw*0.02 - 273.15`。
+读温走 SMBus（100kHz）：寄存器 `0x06` 环境温度 TA、`0x07` 物体温度 TOBJ1（`0x08` 是 TOBJ2，
+单区模块恒 0 不可用），`°C = raw*0.02 - 273.15`。`i2cdetect` 用 read byte 探针，MLX90614 会 NACK，
+**扫描看不到 `5a` 属正常**；用 `i2cget -y 1 0x5a 0x06 w` / `0x07 w` 能读到约 `0x39xx` 即正常。
 `ir_enabled: true` 时由同一 `ImuReader` 线程按 `ir_hz`（默认 4Hz）读取，并入 `/ws/imu` 同一份 JSON；
 红外初始化失败或中途掉线只在网页显示"不可用"并每 2 秒重试，**不影响姿态与视频**。`ir_mock: true` 可无硬件演示。
 

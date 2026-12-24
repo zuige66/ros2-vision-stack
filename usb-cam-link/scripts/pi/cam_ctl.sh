@@ -3,6 +3,7 @@
 #
 #   bash scripts/pi/cam_ctl.sh status              # 两个服务 + 设备 + 话题 + 端口
 #   bash scripts/pi/cam_ctl.sh start|stop|restart  # 两个服务一起
+#   bash scripts/pi/cam_ctl.sh stopall|startall    # 连公网转发的 frpc 一起停/起（停机降温用 stopall）
 #   bash scripts/pi/cam_ctl.sh restart cam-viewer  # 只动一个（usb-cam / cam-viewer）
 #   bash scripts/pi/cam_ctl.sh log [cam-viewer]    # 跟日志（Ctrl-C 退出）
 #   bash scripts/pi/cam_ctl.sh dev                 # 设备节点 + cam_probe 体检
@@ -11,8 +12,15 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 用户级 systemd 需要 XDG_RUNTIME_DIR；部分 ssh 会话不会自动带上，兜底补上。
-if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
-    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+# 刚开机偶尔 user@UID.service 还没拉起（/run/user/UID 不存在），这里顺手启动。
+UID_NOW="$(id -u)"
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    if [ ! -d "/run/user/$UID_NOW" ]; then
+        sudo -n systemctl start "user@${UID_NOW}.service" > /dev/null 2>&1 || true
+    fi
+    if [ -d "/run/user/$UID_NOW" ]; then
+        export XDG_RUNTIME_DIR="/run/user/$UID_NOW"
+    fi
 fi
 PROJECT="${PROJECT:-$HOME/usb-cam-link}"
 PROBE="$PROJECT/ros2_ws/install/usb_cam_link/lib/usb_cam_link/cam_probe"
@@ -79,6 +87,18 @@ case "${1:-status}" in
     stop)    each_unit stop "${2:-}" ;;
     restart) each_unit restart "${2:-}" ;;
 
+    # 全停/全起：额外带上公网转发 frpc，彻底停机降温用
+    stopall)
+        each_unit stop usb-cam
+        each_unit stop cam-viewer
+        each_unit stop frpc
+        ;;
+    startall)
+        each_unit start frpc
+        each_unit start usb-cam
+        each_unit start cam-viewer
+        ;;
+
     log)     journalctl --user -u "${2:-usb-cam}" -f ;;
 
     dev)
@@ -94,8 +114,9 @@ case "${1:-status}" in
     url)     exec bash "$HERE/net_info.sh" ;;
 
     *)
-        echo "用法：$0 [status|start|stop|restart|log|dev|url] [单元名]"
+        echo "用法：$0 [status|start|stop|restart|startall|stopall|log|dev|url] [单元名]"
         echo "  单元名：usb-cam（采集）/ cam-viewer（网页），省略则两个都动"
+        echo "  stopall / startall：连公网转发 frpc 一起停/起（停机降温用）"
         exit 1
         ;;
 esac

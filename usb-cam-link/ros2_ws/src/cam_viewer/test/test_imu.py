@@ -224,3 +224,80 @@ def test_imu_reader_mock_uses_ahrs_filter():
     finally:
         r.stop()
         r.join(timeout=3.0)
+
+
+def test_mlx_open_failure_closes_bus_fd(monkeypatch):
+    """器件不在时初始化失败，必须把刚打开的 SMBus 关掉（防 fd 泄漏）。"""
+    import sys
+    import types
+
+    state = {'closed': 0}
+
+    class FakeSMBus:
+        def __init__(self, bus):
+            self.bus = bus
+
+        def read_word_data(self, addr, reg):
+            raise OSError(121, 'Remote I/O error')
+
+        def close(self):
+            state['closed'] += 1
+
+    fake = types.SimpleNamespace(SMBus=FakeSMBus)
+    monkeypatch.setitem(sys.modules, 'smbus2', fake)
+
+    with pytest.raises(OSError):
+        MLX90614(bus=1, addr=0x5A, mock=False)
+    assert state['closed'] == 1
+
+
+def test_mlx_read_uses_correct_registers(monkeypatch):
+    """TA=0x06、TOBJ1=0x07（0x08 是 TOBJ2 单区恒 0，不能当环境温度）。"""
+    import sys
+    import types
+
+    regs = {0x06: 14908, 0x07: 14958}  # 约 25°C / 26°C
+
+    class FakeSMBus:
+        def __init__(self, bus):
+            self.bus = bus
+
+        def read_word_data(self, addr, reg):
+            if reg not in regs:
+                raise OSError(121, 'Remote I/O error')
+            return regs[reg]
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, 'smbus2',
+                        types.SimpleNamespace(SMBus=FakeSMBus))
+    s = MLX90614(bus=1, addr=0x5A, mock=False)
+    d = s.read()
+    assert d['obj'] == pytest.approx(raw_to_celsius(14958), abs=0.02)
+    assert d['amb'] == pytest.approx(raw_to_celsius(14908), abs=0.02)
+    s.close()
+
+
+def test_mpu_open_failure_closes_bus_fd(monkeypatch):
+    import sys
+    import types
+
+    state = {'closed': 0}
+
+    class FakeSMBus:
+        def __init__(self, bus):
+            self.bus = bus
+
+        def write_byte_data(self, addr, reg, val):
+            raise OSError(121, 'Remote I/O error')
+
+        def close(self):
+            state['closed'] += 1
+
+    fake = types.SimpleNamespace(SMBus=FakeSMBus)
+    monkeypatch.setitem(sys.modules, 'smbus2', fake)
+
+    with pytest.raises(OSError):
+        MPU6050(bus=1, addr=0x68, mock=False)
+    assert state['closed'] == 1

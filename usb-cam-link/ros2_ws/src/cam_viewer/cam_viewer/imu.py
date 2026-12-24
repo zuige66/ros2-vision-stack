@@ -268,19 +268,24 @@ class MPU6050:
             raise RuntimeError(
                 '缺少 smbus2（sudo apt install -y python3-smbus2）') from exc
         self.i2c = SMBus(self.bus_no)
-        self.i2c.write_byte_data(self.addr, _REG['PWR_MGMT_1'], 0x80)  # reset
-        time.sleep(0.1)
-        self.i2c.write_byte_data(self.addr, _REG['PWR_MGMT_1'], 0x01)  # 唤醒
-        self.i2c.write_byte_data(self.addr, _REG['CONFIG'], self.dlpf & 0x07)
-        self.i2c.write_byte_data(
-            self.addr, _REG['SMPLRT_DIV'], self.sample_div & 0xFF)
-        self.i2c.write_byte_data(
-            self.addr, _REG['GYRO_CONFIG'],
-            {250: 0, 500: 1, 1000: 2, 2000: 3}[self.gyro_range] << 3)
-        self.i2c.write_byte_data(
-            self.addr, _REG['ACCEL_CONFIG'],
-            {2: 0, 4: 1, 8: 2, 16: 3}[self.accel_range] << 3)
-        time.sleep(0.05)
+        # 器件没应答时及时关掉 fd：否则节点反复重连会耗尽 Too many open files
+        try:
+            self.i2c.write_byte_data(self.addr, _REG['PWR_MGMT_1'], 0x80)  # reset
+            time.sleep(0.1)
+            self.i2c.write_byte_data(self.addr, _REG['PWR_MGMT_1'], 0x01)  # 唤醒
+            self.i2c.write_byte_data(self.addr, _REG['CONFIG'], self.dlpf & 0x07)
+            self.i2c.write_byte_data(
+                self.addr, _REG['SMPLRT_DIV'], self.sample_div & 0xFF)
+            self.i2c.write_byte_data(
+                self.addr, _REG['GYRO_CONFIG'],
+                {250: 0, 500: 1, 1000: 2, 2000: 3}[self.gyro_range] << 3)
+            self.i2c.write_byte_data(
+                self.addr, _REG['ACCEL_CONFIG'],
+                {2: 0, 4: 1, 8: 2, 16: 3}[self.accel_range] << 3)
+            time.sleep(0.05)
+        except Exception:  # noqa: BLE001
+            self.close()
+            raise
 
     def close(self):
         if self.i2c is not None:
@@ -497,7 +502,11 @@ class ImuReader(threading.Thread):
         self._publish(calibrating=True, valid=False, error='', still=False)
         sensor = MPU6050(
             bus=self.bus, addr=self.addr, mock=self.mock, dlpf=self.dlpf)
-        bias = sensor.calibrate(samples=200, delay=0.01)
+        try:
+            bias = sensor.calibrate(samples=200, delay=0.01)
+        except Exception:  # noqa: BLE001 - 初始化读取失败也要释放 i2c 句柄
+            sensor.close()
+            raise
         self._sensor = sensor
         self._kf_roll.reset(0.0, 0.0)
         self._kf_pitch.reset(0.0, 0.0)

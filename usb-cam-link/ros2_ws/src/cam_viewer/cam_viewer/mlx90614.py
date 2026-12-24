@@ -7,8 +7,11 @@
   地址出厂固定 0x5A（十进制 90），和 MPU6050 的 0x68 不冲突；不需要 AD0。
 
 读数要点：
-  - 走 SMBus read word：寄存器 0x06 = TOBJ1（物体温度 1）、
-    0x07 = TOBJ2（物体温度 2）、0x08 = TA（传感器/环境温度）。
+  - 走 SMBus read word：寄存器 0x06 = TA（传感器/环境温度）、
+    0x07 = TOBJ1（主物体温度）、0x08 = TOBJ2（第二目标，单区传感器恒 0）。
+  - i2cdetect 用 SMBus read byte 探针，MLX90614 不支持该命令会 NACK，
+    所以 i2cdetect 看不到 0x5A 不代表没接上；用 i2cget -y 1 0x5a 0x06 w
+    能读到合理数值才算正常。
   - 原始值低字节先出，1 LSB = 0.02 K：°C = raw * 0.02 - 273.15。
   - MLX90614 是 SMBus 器件（上限 100kHz），树莓派 I2C1 默认 100kHz 正好，
     不要为了别的器件把总线拉到 400kHz。
@@ -23,9 +26,9 @@ import time
 
 MLX90614_DEFAULT_ADDR = 0x5A
 
-REG_TOBJ1 = 0x06
-REG_TOBJ2 = 0x07
-REG_TA = 0x08
+REG_TA = 0x06
+REG_TOBJ1 = 0x07
+REG_TOBJ2 = 0x08
 
 LSB_KELVIN = 0.02
 KELVIN_OFFSET = 273.15
@@ -64,11 +67,17 @@ class MLX90614:
             raise RuntimeError(
                 '缺少 smbus2（sudo apt install -y python3-smbus2）') from exc
         self.i2c = SMBus(self.bus_no)
-        # 先读一次环境温度探活：器件不在线会立刻抛 OSError，上层好提示
-        raw = self.i2c.read_word_data(self.addr, REG_TA)
-        if not _valid_raw(raw):
-            raise RuntimeError(
-                f'MLX90614 0x{self.addr:02x} 返回值异常：0x{raw:04x}')
+        # 初始化失败（器件不在/读数异常）必须关掉刚打开的 /dev/i2c-N，
+        # 否则每次 2 秒重试都泄漏一个 fd，约半小时后耗尽进程句柄。
+        try:
+            # 先读一次环境温度探活：器件不在线会立刻抛 OSError，上层好提示
+            raw = self.i2c.read_word_data(self.addr, REG_TA)
+            if not _valid_raw(raw):
+                raise RuntimeError(
+                    f'MLX90614 0x{self.addr:02x} 返回值异常：0x{raw:04x}')
+        except Exception:  # noqa: BLE001
+            self.close()
+            raise
 
     def close(self):
         if self.i2c is not None:
