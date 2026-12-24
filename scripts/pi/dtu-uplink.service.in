@@ -1,0 +1,22 @@
+# 树莓派端 4G DTU 遥测上行（用户级 systemd 服务）
+# @HOME@ / @PYTHON@ / @PROJECT@ 由 install_dtu_uplink.sh 替换
+[Unit]
+Description=Y100E 4G DTU telemetry uplink (Pi sensors -> USB-TTL -> 4G)
+After=network-online.target cam-viewer.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT@
+# /dev/ttyUSB0 没插/掉线时脚本自己 2 秒重连；cam-viewer 没出数据时跳过不发旧帧
+ExecStart=@PYTHON@ @PROJECT@/scripts/pi/dtu_uplink.py --port /dev/ttyUSB0 --hz 2
+Restart=always
+RestartSec=3
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,6 @@
+# USB-TTL（CH340，1a86:7523）供树莓派用户级服务 dtu-uplink 读写。
+# 用户级 systemd 管理器在开机时启动，可能还没拿到后来加入的 dialout 附加组，
+# 因此这里直接给 0666（仅本机 USB 串口，无网络暴露面）；插入/重载即生效。
+# 安装：sudo cp scripts/pi/99-usb-ttl.rules /etc/udev/rules.d/
+#       sudo udevadm control --reload-rules && sudo udevadm trigger --action=change /sys/class/tty/ttyUSB0
+SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", MODE="0666", GROUP="dialout"

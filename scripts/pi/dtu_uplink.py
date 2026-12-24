@@ -171,6 +171,7 @@ def ws_thread(url, state, lock, stop, quiet=False):
                                 with lock:
                                     state['snap'] = snap
                                     state['seq'] += 1
+                                    state['rx_t'] = time.monotonic()
                             elif msg.type in (aiohttp.WSMsgType.CLOSE,
                                               aiohttp.WSMsgType.CLOSED,
                                               aiohttp.WSMsgType.ERROR):
@@ -219,7 +220,7 @@ def main():
 
     stop = threading.Event()
     lock = threading.Lock()
-    state = {'snap': None, 'seq': 0}
+    state = {'snap': None, 'seq': 0, 'rx_t': 0.0}
 
     def _sig(_signum, _frame):
         stop.set()
@@ -247,11 +248,13 @@ def main():
                     break
             next_t = max(next_t + period, time.monotonic())
             with lock:
-                snap = dict(state['snap']) if state['snap'] is not None else None
+                fresh = (state['snap'] is not None
+                         and time.monotonic() - state['rx_t'] <= 3.0)
+                snap = dict(state['snap']) if fresh else None
                 seq = state['seq']
             if snap is None:
                 if not args.quiet and not idle_logged:
-                    print('[wait] 还没收到 /ws/imu 数据（cam_viewer 在跑吗？）',
+                    print('[wait] 没收到 /ws/imu 新数据（cam_viewer 在跑吗？）',
                           file=sys.stderr, flush=True)
                     idle_logged = True
                 continue

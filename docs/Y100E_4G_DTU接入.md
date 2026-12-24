@@ -169,6 +169,20 @@ python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py
 python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --hz 4 --port /dev/ttyUSB0 --baud 115200
 ```
 
+长期运行用用户级 systemd 服务（2026-12-24 已在 Pi 安装并运行）：
+
+```bash
+bash ~/usb-cam-link/scripts/pi/install_dtu_uplink.sh   # 安装/更新并 enable --now
+systemctl --user status dtu-uplink                     # 状态
+journalctl --user -u dtu-uplink -f                     # 日志
+systemctl --user stop dtu-uplink                       # 手动前台测试前先停（避免抢串口）
+```
+
+脚本仅在 WS 有新数据（3 秒内）时才发，`cam-viewer` 停了不会重发旧帧。
+USB-TTL 权限问题（用户级 systemd 没继承 `dialout`）由
+`scripts/pi/99-usb-ttl.rules` 解决：CH340（`1a86:7523`）设备固定 `0666`，安装脚本自动装到
+`/etc/udev/rules.d/`。
+
 启动后会打印（`token` 已打码）：
 
 ```
@@ -195,8 +209,10 @@ python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --port /dev/pts/7 --hz 2 --count
 |---|---|
 | 云主机接收端本机收发 | 通过：`nc`/socket 发 `{"hello":...}`，`/latest.json` 与 JSONL 落盘均正确 |
 | Pi 发送端 → pty 模拟 DTU → 云主机接收端 | **通过**（经 SSH 隧道绕过安全组）：Pi 发 4 行/1224 字节，云端收到 `valid=true, ir_valid=true, ir_obj=22.01, ir_amb=22.53, hz=97.6, roll=0.03, pitch=-0.04` |
-| 外网直连 `8.219.255.21:9000/9001` | **待放行**：安全组未开时 TCP 超时 / curl exit 28；按 §2.1 放行后应直接可用 |
-| Y100E 实机 + USB-TTL 插 Pi | **待硬件**：Pi 上尚无 `/dev/ttyUSB0`（USB-TTL 还没插）；插上后按 §1.1、§2.2、§4 操作 |
+| 外网直连 `8.219.255.21:9000/9001` | **通过**（用户放行安全组 9000/9001 后复测）：公网 `curl :9001/healthz` 返回 `ok`，TCP 9000 发送 `{"hello":"security-group-open"}` 云端收到并落盘 |
+| USB-TTL 识别 | **通过**：Pi 出现 `/dev/ttyUSB0`（CH340 `1a86:7523`）；用户级服务加入 `dialout` 后仍因用户级 systemd 未继承附加组报 EACCES，已加 udev 规则 `0666` 修复，`dtu-uplink.service` active 并打开串口 |
+| Pi 持续发送（dtu-uplink 服务，2 Hz） | **已运行**：日志 `[serial] 已打开 /dev/ttyUSB0 @ 115200`；每帧含 `valid/ir_valid/ir_obj/ir_amb` 等 |
+| Y100E 实机透传到云端 | **未通**：21:15–21:18 云端 `count` 仍为 6，无 4G 来源连接；Pi 串口发 `config.getimei`/`geticcid`/`get.csqir`/`AT` 在 115200 下均无回显。待核对模块独立供电/开机、SIM+天线、DTU 平台参数（`8.219.255.21:9000`）及 TX/RX 是否交叉 |
 
 ## 6. 排障速查
 
@@ -207,7 +223,8 @@ python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --port /dev/pts/7 --hz 2 --count
 | NET LED 5 s 亮 5 s 灭 | SIM 不识别：断电重插、确认 4G 卡未欠费 |
 | NET LED 100 ms 快闪 | 没注册上 4G：接好 4G 天线、换位置/换卡，确认频段（B1/B3/B5/B8/B34/B38/B39/B40/B41） |
 | `/dev/ttyUSB0` 不存在 | USB-TTL 没插好/插错口；`dmesg \| tail` 看是否识别出 `ch341`；底板自带 USB 口的话确认是否插在 Pi 上 |
-| 打开串口报 `Permission denied` | `ubuntu` 不在 `dialout` 组或未重新登录：新开一个 SSH 会话 `id \| grep dialout` 确认；仍无则 `sudo usermod -aG dialout ubuntu` 后重新登录 |
+| 打开串口报 `Permission denied` | 先看 `id \| grep dialout`；用户级服务没继承附加组时按 §4 装 `scripts/pi/99-usb-ttl.rules`（CH340 0666）并 `sudo udevadm control --reload-rules && sudo udevadm trigger --action=change /sys/class/tty/ttyUSB0` |
+| 云端一直收不到数据 | 先确认模块**底板有独立供电并开机**（USB-TTL 不供电源）、NET LED、SIM/天线、DTU 平台参数与设备在线状态；再核对 USB-TTL 的 TX→底板 RXD、RX→底板 TXD、GND→GND；可在 Pi 上 `journalctl --user -u dtu-uplink -n 20` 看是否已打开串口 |
 | 串口有数据但云端没反应 | 核对模块 TX/RX 是否交叉、GND 是否共地、串口参数 115200 8N1、DTU 平台服务器 `8.219.255.21:9000` |
 | 串口有返回但乱码 | 波特率不一致，或 TX/RX 接反 |
 | 平台看不到设备 | IMEI 输错或未授权；分组产品型号与设备型号不一致 |
