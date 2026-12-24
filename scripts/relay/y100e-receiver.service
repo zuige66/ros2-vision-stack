@@ -1,0 +1,18 @@
+# 部署位置：云主机 8.219.255.21 的 /etc/systemd/system/y100e-receiver.service
+# 脚本位置：/opt/y100e/dtu_receiver.py（来自 scripts/relay/dtu_receiver.py）
+# 启用：systemctl daemon-reload && systemctl enable --now y100e-receiver
+[Unit]
+Description=Y100E 4G DTU telemetry receiver (TCP 9000 + web 9001)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/y100e/dtu_receiver.py --bind 0.0.0.0 --port 9000 --http-port 9001 --file /opt/y100e/data/telemetry.jsonl
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

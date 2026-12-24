@@ -286,7 +286,7 @@ http://8.219.255.21:18000/?token=<见 viewer.yaml>
 | [`docs/跨网访问.md`](docs/跨网访问.md) | frp 穿透与公网访问 |
 | [`docs/验收记录.md`](docs/验收记录.md) | 实测数据与复现命令 |
 | [`docs/界面设计规范.md`](docs/界面设计规范.md) | 界面与传感器页两张卡片的设计约束 |
-| [`docs/Y100E_4G_DTU接入.md`](docs/Y100E_4G_DTU接入.md) | 银尔达 Y100E（Air780E）Cat.1 DTU 与测试底板接线、配置、接 Pi 串口的方法 |
+| [`docs/Y100E_4G_DTU接入.md`](docs/Y100E_4G_DTU接入.md) | 银尔达 Y100E（Air780E）4G Cat.1 DTU：4G 遥测到公网、USB-TTL 接线、云主机接收端、Pi 发送脚本 |
 
 ## 已知限制
 

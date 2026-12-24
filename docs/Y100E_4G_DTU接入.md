@@ -1,123 +1,214 @@
-# 银尔达 Y100E（Air780E）Cat.1 DTU 与测试底板使用
+# 银尔达 Y100E（Air780E）Cat.1 DTU：4G 转发传感器数据到公网
 
-> 适用：手头有银尔达 **Y100E（Air780E 方案）4G Cat.1 DTU 通信/定位模块 + 测试底板 + SIM 卡**，想接到
-> 树莓派或服务器做数据上报。先看清定位，避免把它当成“4G 网卡”用错。
+> 适用：手头有银尔达 **Y100E（Air780E 方案）4G Cat.1 DTU 通信/定位模块 + 测试底板 + SIM 卡**，
+> 想用 **4G 把树莓派的传感器数据实时转发到公网服务器**。
 >
 > 依据：银尔达官方资料（`yinerda.yuque.com/yt1fh6/4gdtu`、`dtu.yinerda.com`）与合宙 Air780E 文档整理；
-> 具体引脚/丝印以你手上底板为准，不同批次底板（YED-M-Test-C 等）接口数量略有差异。
+> 引脚/丝印以实际底板为准（YED-M-Test-C 等批次接口数量略有差异）。
 
-## 0. 先说结论：它是 DTU，不是 4G 网卡
+## 0. 先回答：能不能 4G 转发信息到公网？
+
+**能，而且这就是它最擅长的事。** 之前说“它不是 4G 网卡”，指的只是不能让树莓派借它像 Wi‑Fi 一样上网、
+跑 `frpc`、传视频；**把传感器数据经 4G 发到公网服务器完全没问题**：
 
 | 能力 | 说明 |
 |---|---|
-| **串口 ↔ 4G 透传** | 模块内部已配 DTU 透传固件，把 TTL 串口数据自动打包成 TCP / UDP / MQTT / HTTP / WebSocket 发到服务器，双向收发 |
-| **定位** | 模块带独立 GNSS（GPS+北斗，ATGM336H）或基站/WiFi 定位；通过 DTU/IOT 平台任务或 NMEA 使用 |
-| **USB 口** | 主要用于固件升级和抓调试日志，**不会**像手机热点那样给树莓派提供 `wwan0/usb0` 网络接口 |
-| **不能做** | 不能跑 `frpc`、不能直接把 `/ws` 视频页面暴露到公网；串口默认 115200 bps（约 92 kbps 上限）也远不够传视频 |
-| **固件注意** | 银尔达说明 AT 版本和 DTU 版本硬件不同，**不能互刷**；不要随手刷 Air780E AT 固件 |
+| **串口 ↔ 4G 透传** | 模块内跑 DTU 固件，把 TTL 串口收到的字节流原样发到配置好的公网 TCP/ UDP/ MQTT/HTTP 地址，**双向收发** |
+| **传感器遥测** | 姿态/温度 JSON 每行约 300 字节，2 Hz 才 600 B/s；串口 115200（约 92 kbps）绰绰有余 |
+| **公网查看** | 云主机接收端落盘 JSONL，并提供只读状态页，手机/电脑直接打开看最新数值 |
+| **定位** | 模块带 GNSS（GPS+北斗），另有定位上报用法（见银尔达《定位》教程） |
+| **不能做** | **不能当 4G 网卡**：没有 `wwan0/RNDIS`，不能给 Pi 提供上网出口；不能跑 `frpc`/视频推流（串口 92 kbps 也传不了视频） |
+| **固件注意** | 银尔达说明 AT 版本与 DTU 版本硬件不同，**不能互刷**；不要刷 Air780E AT 固件 |
 
-> 想让 Pi 走 4G 上网 + 公网页面：需要 **4G 路由器 / USB 4G 网卡 / AT 固件版 Air780E（RNDIS/ECM/PPP）**，
-> 这块 Y100E DTU 更合适做**传感器遥测、GNSS 定位上报、短信/告警**，不是视频通道。
+当前落地链路（2026-12-24 已在云主机和 Pi 上部署）：
+
+```
+Pi: MPU-6050 + MLX90614
+      │ cam_viewer /ws/imu（本机）
+      ▼
+scripts/pi/dtu_uplink.py ──USB-TTL(/dev/ttyUSB0)──▶ Y100E ──4G──▶ 8.219.255.21:9000（TCP）
+                                                                          │
+                                            公网状态页 http://8.219.255.21:9001/ ◀── 接收端落盘
+```
 
 ## 1. 硬件准备与接线
 
-需要：SIM 卡（4G 流量卡/手机卡，开通数据）、4G 天线（**必须接**）、GPS 天线（可选，室外朝天空）、
-电源（测试底板 DC 座一般 5~12 V，推荐 12 V/1 A 以上、≥10 W）、USB-TTL/CH340（电脑或 Pi 调试用）。
+需要：SIM 卡（4G 流量卡/手机卡，开通数据）、4G 天线（**必须接**）、GPS 天线（可选）、
+电源（测试底板 DC 座一般 5~12 V，推荐 12 V/1 A 以上、≥10 W）、**USB 转 TTL 模块**（CH340/CH340G/CP2102 都行，3.3 V 电平）、母对母杜邦线 3 根。
 
 底板常见接口（按丝印核对）：
 
 | 项目 | 接法/注意 |
 |---|---|
-| 电源 VIN/GND | 接底板 DC 5~12 V（推荐 12 V 1 A，功率 ≥10 W）；**USB 调试口一般只供信号，不带足射频供电** |
-| SIM 卡 | 断电插卡，缺口方向按卡槽丝印，插到“咔”一声；不能用纯物联网贴片卡替代外置卡槽时注意版本 |
-| 4G 天线 | 接 IPEX 口或 SMA 口，**开机前务必接好**，不接天线容易信号差/驻波异常 |
-| GPS 天线 | 接 GNSS IPEX 口，陶瓷有源天线放室外或窗边朝上；室内常定位不到 |
-| USB/串口测试口 | 底板若带 USB-TTL（CH340），直接 USB 插电脑或 Pi；若只有 TTL 排针，用 USB-TTL 线：模块 RX←USB-TTL TX、模块 TX→USB-TTL RX、GND 共地 |
-| 按键 | BOOT：下载模式（按住再上电）；Reload：长按 7 秒恢复出厂；PWR/开机键：长按 1.5 秒开关机（部分底板自动开机） |
+| 电源 VIN/GND | 接底板 DC 5~12 V（推荐 12 V 1 A，功率 ≥10 W）；**USB 口一般只供信号，不带足射频供电** |
+| SIM 卡 | 断电插卡，缺口方向按卡槽丝印，插到“咔”一声 |
+| 4G 天线 | 接 IPEX/SMA 口，**开机前务必接好** |
+| GPS 天线 | 接 GNSS IPEX 口，陶瓷有源天线放窗边/室外朝上（室内常定位不到） |
+| 按键 | BOOT：下载模式；Reload：长按 7 秒恢复出厂；PWR/开机：长按 1.5 秒开关机（部分底板自动开机） |
 
-> 注意：如果模块核心板单独供电，Air780E 方案工作电压 **3.3~4.2 V**（峰值电流 2 A），不要直接接 5 V；
-> 底板带 DC 降压则可直接 5~12 V。不要把 12 V 接到 Pi 的 3V3/5V 引脚，也不要把模块 VCC 与 Pi GPIO 直连供电。
+> 模块核心板单独供电时工作电压 **3.3~4.2 V**（峰值 2 A），不要直连 5 V；带 DC 降压的底板可直接 5~12 V。
+> 不要把 12 V 接到 Pi 的 3V3/5V 引脚。
 
-### LED 状态（快速判断）
+### 1.1 USB-TTL 怎么接（重点）
+
+底板排针找到 `TXD`、`RXD`、`GND`（有的标 `TX/RX/G`），**TX 与 RX 交叉**：
+
+| Y100E 测试底板 | USB-TTL 模块（CH340） | 说明 |
+|---|---|---|
+| **TXD** | **RXD** | 模块发 → Pi 收 |
+| **RXD** | **TXD** | Pi 发 → 模块收 |
+| **GND** | **GND** | 必须共地 |
+| VIN / 5V | **不要接** | 底板单独用 DC 电源供电；USB-TTL 的 VCC/3V3 悬空 |
+| — | USB 插头 → **Pi 5 的 USB 口** | 识别为 `/dev/ttyUSB0` |
+
+- **供电分开**：Y100E 底板接 DC 12 V（或 5 V 底板口），USB-TTL 只接 TX/RX/GND 三根信号线，**不要把 USB-TTL 的 VCC 并到底板电源**。
+- 如果测试底板**自带 USB 调试口（内置 CH340）**，可以直接用底板 USB 口插 Pi，省掉三根杜邦线，效果一样（也是 `/dev/ttyUSB0`）；先看底板丝印。
+- Pi 5 Ubuntu 24.04 内核已带 CH340 驱动（`ch341`），插上即识别，无需装驱动。
+
+插好后在 Pi 上确认：
+
+```bash
+ls -l /dev/ttyUSB0                 # 出现即识别成功
+dmesg | tail -5                    # 可见 ch341-uart converter now attached to ttyusb0
+id | grep dialout                  # 2026-12-24 已把 ubuntu 加入 dialout 组
+```
+
+> `ubuntu` 已执行 `sudo usermod -aG dialout ubuntu`，**需要重新 SSH 登录一次**新组才生效；
+> 没生效时打开串口会报 `Permission denied: '/dev/ttyUSB0'`。
+
+### 1.2 LED 状态（快速判断）
 
 | NET LED 现象 | 含义 |
 |---|---|
-| 亮 5 s / 灭 5 s | SIM 卡不识别（查卡方向/是否欠费/卡片类型） |
-| 100 ms 快速闪烁 | SIM 卡正常，但注册不了 4G 网络（查信号/天线/APN/套餐） |
-| 500 ms 慢闪 | 已注册 4G，但还没连上服务器（查服务器地址/端口/参数是否更新） |
-| 1000 ms 慢闪（或常亮） | 已成功连上服务器，正常透传 |
-| 1PPS LED（GPS） | 定位成功后 1 s 闪一次；不亮表示未定位（室内正常） |
+| 亮 5 s / 灭 5 s | SIM 卡不识别（查卡方向/欠费/卡类型） |
+| 100 ms 快速闪烁 | SIM 正常，但没注册上 4G（查天线/信号/APN/套餐） |
+| 500 ms 慢闪 | 已注册 4G，但还没连上服务器（查 DTU 平台地址/端口/云安全组） |
+| 1000 ms 慢闪（或常亮） | **已连上服务器，正常透传** |
+| GPS 1PPS 灯 | 定位成功后 1 s 闪一次；室内不亮正常 |
 
-## 2. 先在电脑上调通（推荐顺序）
+## 2. 配置 Y100E（DTU 平台）+ 放行云主机端口
 
-1. 断电插 SIM、接 4G 天线、接底板电源，开机；确认 NET LED 进入慢闪。
-2. USB 接电脑，Windows 装 CH340 驱动；Linux 一般自动识别 `/dev/ttyUSB0`（`lsusb`/`dmesg | tail` 确认）。
-   串口参数通常 **115200、8N1**（以模块当前参数为准；YEDTestTools 可直接选串口）。
-3. 用银尔达 **YEDTestTools** 的快捷命令读取信息（或串口助手发命令，结尾 `\r\n`）：
-   - 读取 IMEI / ICCID / 固件版本 / 信号质量（工具里对应 `config.getimei`、`config.geticcid`、`config.get.firmwarever`、`config.get.csqir` 等预设）
-   - 重启：`config.set.reboot`（以工具预设/官方手册为准）
-4. 在 **DTU 配置平台** `https://dtu.yinerda.com` 配参数（官方推荐方式，比手敲命令不易出错）：
-   - 注册/登录 → 设备管理 → 添加设备（扫模块二维码或填 IMEI；提示“设备不存在”说明未授权，需联系销售）
-   - 创建分组：**分组产品型号必须与设备列表中的产品型号一致**，再把设备分进分组
-   - 参数配置：串口参数（默认 115200-8-N-1，按你接的设备改）、**网络通道选 TCP**，填服务器地址/端口
-     （例如云主机 `8.219.255.21` 加一个空闲端口如 `9000`，记得云安全组/防火墙放行）
-   - 保存参数 → **设备断电重启**，等待 20~30 秒自动拉取参数；平台设备在线、NET LED 1 s 慢闪即成功
-5. 云端开一个测试监听（临时）：
-   ```bash
-   # 云主机上临时监听 9000（用完关掉，或换 python 服务）
-   nc -lvnp 9000
-   ```
-   串口助手发送任意文字，云主机 `nc` 里应收到；云主机回发文字，串口助手也应收到。
+### 2.1 先放行阿里云安全组（必做，否则模块连不上）
 
-## 3. 接到树莓派（推荐 USB-TTL，不用改 Pi 的 UART 配置）
+云主机 `8.219.255.21` 当前安全组只放行了 `22/80/443/7000/18000`，**9000/9001 外网访问会超时**
+（2026-12-24 实测）。在阿里云控制台操作一次即可：
 
-当前 Pi 5 / Ubuntu 24.04 只看到 `/dev/ttyAMA10`，40pin 的 GPIO14/15 串口默认没启用，**最省事的是
-USB-TTL（CH340）插 Pi 的 USB 口**：
+1. 登录阿里云控制台 → **云服务器 ECS** → 实例（公网 IP `8.219.255.21`）→ **安全组** → **配置规则**；
+2. **入方向** → **手动添加**：
+   - 授权策略：**允许**
+   - 协议类型：**自定义 TCP**
+   - 端口范围：**`9000/9001`**（只开 `9000` 也可，那状态页 9001 就不通）
+   - 授权对象：`0.0.0.0/0`（或填 `0.0.0.0/0` 允许 4G 模块接入）
+   - 描述：`Y100E 4G DTU / 遥测状态页`
+3. 保存后从本机验证：`curl -m 5 http://8.219.255.21:9001/healthz` 返回 `ok` 即放行成功。
+
+> 说明：`9000` 是裸 TCP，**无鉴权**，只适合传传感器数值（不含敏感信息）；`9001` 是只读状态页，也无鉴权。
+> 不想公开状态页时安全组只开 `9000` 即可。
+
+### 2.2 在 DTU 配置平台写参数
+
+1. 断网断电插好 SIM、接好 4G 天线，给底板接 DC 电源开机，确认 NET LED 进入慢闪/快闪状态；
+2. 打开银尔达 **DTU 配置平台** `https://dtu.yinerda.com`：
+   - 注册/登录 → 设备管理 → 添加设备（扫模块二维码或填 IMEI；提示“设备不存在”说明未授权，联系销售）
+   - **创建分组**：分组里的“产品型号”必须与设备列表中的产品型号一致，再把设备分进分组
+   - 分组/设备 → **参数配置**：
+     - 串口参数：**115200 / 8 / N / 1**
+     - 网络通道：**TCP**
+     - 服务器地址：**`8.219.255.21`**，端口：**`9000`**
+   - 保存参数 → **设备断电重启**，等 20~30 秒自动拉取参数
+   - 平台显示设备在线、NET LED 1 s 慢闪 → 透传链路已建立
+
+> 也可以用银尔达 YEDTestTools 看 IMEI/ICCID/信号（`config.getimei` 等预设命令，串口 115200 8N1）。
+> 配置参数优先用平台，比手敲命令不易出错。
+
+## 3. 公网接收端（已部署：8.219.255.21）
+
+代码 `scripts/relay/dtu_receiver.py`（纯标准库，Python 3.10 直接跑），已部署为系统服务：
+
+| 项目 | 值 |
+|---|---|
+| 程序 | `/opt/y100e/dtu_receiver.py` |
+| systemd | `/etc/systemd/system/y100e-receiver.service`（**active / enabled**，模板见 `scripts/relay/y100e-receiver.service`） |
+| DTU 接入 | TCP **9000**（`0.0.0.0:9000`） |
+| 状态页 | HTTP **9001**：`http://8.219.255.21:9001/`（手机/电脑直接看最新姿态/温度卡片） |
+| 接口 | `/latest.json`（最新一帧+计数）、`/healthz`（存活） |
+| 落盘 | `/opt/y100e/data/telemetry.jsonl`（每行 `{"ts","peer","data"}`，20 MB 轮转保留 5 份） |
+
+查看日志与数据：
+
+```bash
+ssh root@8.219.255.21
+journalctl -u y100e-receiver -f          # 实时看接入/数据行
+tail -f /opt/y100e/data/telemetry.jsonl  # 落盘的 JSONL
+systemctl status y100e-receiver
+```
+
+重新部署（改完仓库代码后）：
+
+```bash
+scp scripts/relay/dtu_receiver.py root@8.219.255.21:/opt/y100e/dtu_receiver.py
+ssh root@8.219.255.21 'systemctl restart y100e-receiver'
+```
+
+## 4. 树莓派端发送（已装到 Pi）
+
+脚本 `scripts/pi/dtu_uplink.py`：订阅本机 `cam_viewer` 的 `/ws/imu`（姿态 + MLX90614 红外快照），
+按 `--hz`（默认 2 Hz）把每帧打包成一行 JSON 写进 `/dev/ttyUSB0`，Y100E 透传到公网。
+令牌自动从 `viewer.yaml` 读取，不用手填。
+
+```bash
+# Pi 上（cam_viewer 需在运行：bash ~/usb-cam-link/scripts/pi/cam_ctl.sh status）
+
+# 1) 不接硬件先干跑，确认能看到 JSON（Ctrl+C 结束；--count 2 发 2 行即退出）
+python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --dry-run --count 2
+
+# 2) USB-TTL 插上、Y100E 配好并连上服务器后，正式发
+python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py
+
+# 3) 常用参数
+python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --hz 4 --port /dev/ttyUSB0 --baud 115200
+```
+
+启动后会打印（`token` 已打码）：
 
 ```
-Y100E 测试底板/排针          USB-TTL(CH340)              Pi 5 USB
-  TX  ------------------->  RX
-  RX  <-------------------  TX
-  GND --------------------  GND
-  VIN/GND ← 独立 DC 电源（不要从 Pi 取电）
+[start] 上行 ws://127.0.0.1:8000/ws/imu?token=*** → /dev/ttyUSB0 @ 115200，2 Hz
+[ws] 已连接 /ws/imu
+[serial] 已打开 /dev/ttyUSB0 @ 115200
+[stat] 已发 60 行，最近 338 字节/行
 ```
 
-插上后 Pi 上应出现 `/dev/ttyUSB0`（`ls -l /dev/ttyUSB*`；可能在 `dialout` 组，`ubuntu` 默认有权限）。
+每行 JSON 含：`roll/pitch/yaw`、`gx/gy/gz`、`ax/ay/az`、`temp`、`hz`、`valid`、`ir_valid`、`ir_obj`、`ir_amb`、`seq` 等。
+串口拔出/断线会自动重连（2 秒退避），不影响 `cam_viewer` 视频和其它服务。
 
-最小读写验证（pyserial，`sudo apt install python3-serial` 或 `pip install pyserial`）：
+**没有 Y100E 硬件时模拟整条链路**（`scripts/tools/dtu_sim.py` 用 pty 模拟“串口 ↔ TCP 透传”）：
 
-```python
-import serial, time
-ser = serial.Serial('/dev/ttyUSB0', 115200, timeout=1)
-ser.write(b'hello from pi\r\n')
-print(ser.read(200))
-ser.close()
+```bash
+python3 ~/usb-cam-link/scripts/tools/dtu_sim.py --peer 8.219.255.21:9000
+# stdout 第一行会打印 pty 路径，例如 /dev/pts/7；另开终端：
+python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --port /dev/pts/7 --hz 2 --count 5
 ```
 
-链路是：**Pi 写串口 → DTU 打包 → 4G → 云主机 TCP 端口**；反向同理。
+## 5. 已做的验证（2026-12-24）
 
-### 如果用 Pi 40pin GPIO UART（可选，较麻烦）
+| 项目 | 结果 |
+|---|---|
+| 云主机接收端本机收发 | 通过：`nc`/socket 发 `{"hello":...}`，`/latest.json` 与 JSONL 落盘均正确 |
+| Pi 发送端 → pty 模拟 DTU → 云主机接收端 | **通过**（经 SSH 隧道绕过安全组）：Pi 发 4 行/1224 字节，云端收到 `valid=true, ir_valid=true, ir_obj=22.01, ir_amb=22.53, hz=97.6, roll=0.03, pitch=-0.04` |
+| 外网直连 `8.219.255.21:9000/9001` | **待放行**：安全组未开时 TCP 超时 / curl exit 28；按 §2.1 放行后应直接可用 |
+| Y100E 实机 + USB-TTL 插 Pi | **待硬件**：Pi 上尚无 `/dev/ttyUSB0`（USB-TTL 还没插）；插上后按 §1.1、§2.2、§4 操作 |
 
-接法：Y100E `TX → Pi GPIO15 (pin 10, RXD)`、`RX → Pi GPIO14 (pin 8, TXD)`、`GND ↔ pin 6 GND`，
-电平 3.3 V 兼容；仍需独立给模块供电。Pi 5 Ubuntu 需启用 UART0（Raspberry Pi OS 用 `raspi-config`/`config.txt`
-的 `enable_uart=1` + `dtoverlay=uart0`；Ubuntu 24.04 的启动配置走 `/boot/firmware` + U-Boot，按实际固件方式加
-overlay，改完重启后用 `ls /dev/ttyAMA*` 确认）。没有把握就用 USB-TTL，不折腾。
-
-## 4. 结合本项目可以怎么用
-
-- **传感器遥测上云**：Pi 把 MPU-6050/MLX-90614 的 JSON 通过串口写进 Y100E，DTU 透传到云主机 TCP 端口，
-  云上 Python 服务落库/转发；带宽需求极小（4 Hz 红外 + 100 Hz 姿态约几 KB/s）。
-- **GNSS 定位上报**：按银尔达《定位》教程在平台配置定位任务/上报间隔，或通过模块输出的 NMEA（视固件/接线而定），
-  在网页或服务器显示位置。
-- **不建议**：拿它承载 Pi 的视频推流 / `frpc` 公网页面；串口 115200 上限约 92 kbps，且 DTU 固件不是网卡。
-
-## 5. 排障速查
+## 6. 排障速查
 
 | 现象 | 处理 |
 |---|---|
-| NET LED 5 s 亮 5 s 灭 | SIM 不识别：断电重插、换卡、确认是 4G 卡且未欠费 |
-| NET LED 100 ms 快闪 | 没注册网络：接好 4G 天线、换位置/换卡试，确认频段支持（B1/B3/B5/B8/B34/B38/B39/B40/B41） |
-| 500 ms 慢闪 | 没连上服务器：核对 DTU 平台里 TCP 地址/端口、云安全组是否放行、参数是否已保存并重启拉取 |
-| 串口无返回/乱码 | 波特率不是 115200、TX/RX 接反、没共地，或模块未开机（长按开机键） |
-| 平台看不到设备 | IMEI 输错或未授权；分组型号与设备型号不一致 |
-| GPS 灯不亮 | 室内收不到星，去室外/窗边，天线朝上，冷启动等 35 秒以上 |
+| 浏览器/`nc` 连 9000、9001 超时 | 阿里云安全组未放行：按 §2.1 加 TCP `9000/9001` 入方向规则 |
+| 云端一直收不到数据，但 DTU 平台显示在线 | 看 NET LED：1 s 慢闪才表示连上服务器；500 ms 慢闪说明平台里地址/端口没配对，改完要**断电重启**拉参数 |
+| NET LED 5 s 亮 5 s 灭 | SIM 不识别：断电重插、确认 4G 卡未欠费 |
+| NET LED 100 ms 快闪 | 没注册上 4G：接好 4G 天线、换位置/换卡，确认频段（B1/B3/B5/B8/B34/B38/B39/B40/B41） |
+| `/dev/ttyUSB0` 不存在 | USB-TTL 没插好/插错口；`dmesg \| tail` 看是否识别出 `ch341`；底板自带 USB 口的话确认是否插在 Pi 上 |
+| 打开串口报 `Permission denied` | `ubuntu` 不在 `dialout` 组或未重新登录：新开一个 SSH 会话 `id \| grep dialout` 确认；仍无则 `sudo usermod -aG dialout ubuntu` 后重新登录 |
+| 串口有数据但云端没反应 | 核对模块 TX/RX 是否交叉、GND 是否共地、串口参数 115200 8N1、DTU 平台服务器 `8.219.255.21:9000` |
+| 串口有返回但乱码 | 波特率不一致，或 TX/RX 接反 |
+| 平台看不到设备 | IMEI 输错或未授权；分组产品型号与设备型号不一致 |
+| GPS 灯不亮 | 室内收不到星，去室外/窗边、天线朝上，冷启动等 35 秒以上 |
