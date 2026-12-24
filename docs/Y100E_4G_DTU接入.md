@@ -118,8 +118,9 @@ id | grep dialout                  # 2026-12-24 已把 ubuntu 加入 dialout 组
    - 保存参数 → **设备断电重启**，等 20~30 秒自动拉取参数
    - 平台显示设备在线、NET LED 1 s 慢闪 → 透传链路已建立
 
-> 也可以用银尔达 YEDTestTools 看 IMEI/ICCID/信号（`config.getimei` 等预设命令，串口 115200 8N1）。
-> 配置参数优先用平台，比手敲命令不易出错。
+> 也可以用银尔达 YEDTestTools 看 IMEI/ICCID/信号（串口 115200 8N1），或直接跑
+> `scripts/pi/dtu_probe.py`（见 §4.1，**DTU 固件串口命令是逗号分隔**：`config,get,imei\r\n`，
+> 点号写法 `config.getimei` 不会报错但没有任何回显）。
 
 ## 3. 公网接收端（已部署：8.219.255.21）
 
@@ -203,6 +204,31 @@ python3 ~/usb-cam-link/scripts/tools/dtu_sim.py --peer 8.219.255.21:9000
 python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --port /dev/pts/7 --hz 2 --count 5
 ```
 
+### 4.1 模块体检（读 IMEI / ICCID / 信号 CSQ）
+
+`scripts/pi/dtu_probe.py` 直接读模块状态，不用装 YEDTestTools：
+
+```bash
+systemctl --user stop dtu-uplink       # 先停常驻上行，避免 2 Hz 数据干扰命令
+python3 ~/usb-cam-link/scripts/pi/dtu_probe.py
+systemctl --user start dtu-uplink
+```
+
+2026-12-24 21:25 实测输出：
+
+```
+imei        <- config,imei,ok,866965080255190
+iccid       <- config,iccid,ok,898604781024C0139493
+csq         <- config,csq,ok,99
+firmwarever <- config,firmwarever,ok,YED_DTU3_1.1.21
+apn         <- config,apn,ok,0,,,,0
+```
+
+- **CSQ 99 = 无信号/信号不可测**（0~31 正常，99 异常），APN `0,,,,0` 表示自动获取。
+- 此时 NET 灯 100 ms 快闪的含义就是：SIM 可读（能读到 ICCID），但**注册不上 4G 网络**。
+  按 §6「NET LED 快速闪烁」逐项查天线/位置/供电/卡状态；修好后 CSQ 会变成 20~31，
+  NET 灯转 500 ms 慢闪（已注册、待连服务器）→ 1 s 慢闪（已连上 `8.219.255.21:9000`）。
+
 ## 5. 已做的验证（2026-12-24）
 
 | 项目 | 结果 |
@@ -212,7 +238,8 @@ python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --port /dev/pts/7 --hz 2 --count
 | 外网直连 `8.219.255.21:9000/9001` | **通过**（用户放行安全组 9000/9001 后复测）：公网 `curl :9001/healthz` 返回 `ok`，TCP 9000 发送 `{"hello":"security-group-open"}` 云端收到并落盘 |
 | USB-TTL 识别 | **通过**：Pi 出现 `/dev/ttyUSB0`（CH340 `1a86:7523`）；用户级服务加入 `dialout` 后仍因用户级 systemd 未继承附加组报 EACCES，已加 udev 规则 `0666` 修复，`dtu-uplink.service` active 并打开串口 |
 | Pi 持续发送（dtu-uplink 服务，2 Hz） | **已运行**：日志 `[serial] 已打开 /dev/ttyUSB0 @ 115200`；每帧含 `valid/ir_valid/ir_obj/ir_amb` 等 |
-| Y100E 实机透传到云端 | **未通**：21:15–21:18 云端 `count` 仍为 6，无 4G 来源连接；Pi 串口发 `config.getimei`/`geticcid`/`get.csqir`/`AT` 在 115200 下均无回显。待核对模块独立供电/开机、SIM+天线、DTU 平台参数（`8.219.255.21:9000`）及 TX/RX 是否交叉 |
+| Y100E 串口链路（USB-TTL） | **通过**：`dtu_probe.py` 读到 IMEI `866965080255190`、ICCID `898604781024C0139493`、固件 `YED_DTU3_1.1.21`、APN `0,,,,0`；说明供电/开机/TX-RX 接线正确 |
+| 4G 注册 | **未通（定位到原因）**：NET 灯 100 ms 快闪 + `CSQ=99`，SIM 可读但无信号/注册不上；云端 `count` 仍为 6，无 4G 来源连接。待查 4G 天线（4G 口/窗边）、独立供电、SIM 卡状态 |
 
 ## 6. 排障速查
 
@@ -224,7 +251,8 @@ python3 ~/usb-cam-link/scripts/pi/dtu_uplink.py --port /dev/pts/7 --hz 2 --count
 | NET LED 100 ms 快闪 | 没注册上 4G：接好 4G 天线、换位置/换卡，确认频段（B1/B3/B5/B8/B34/B38/B39/B40/B41） |
 | `/dev/ttyUSB0` 不存在 | USB-TTL 没插好/插错口；`dmesg \| tail` 看是否识别出 `ch341`；底板自带 USB 口的话确认是否插在 Pi 上 |
 | 打开串口报 `Permission denied` | 先看 `id \| grep dialout`；用户级服务没继承附加组时按 §4 装 `scripts/pi/99-usb-ttl.rules`（CH340 0666）并 `sudo udevadm control --reload-rules && sudo udevadm trigger --action=change /sys/class/tty/ttyUSB0` |
-| 云端一直收不到数据 | 先确认模块**底板有独立供电并开机**（USB-TTL 不供电源）、NET LED、SIM/天线、DTU 平台参数与设备在线状态；再核对 USB-TTL 的 TX→底板 RXD、RX→底板 TXD、GND→GND；可在 Pi 上 `journalctl --user -u dtu-uplink -n 20` 看是否已打开串口 |
+| 云端一直收不到数据 | 先跑 §4.1 `dtu_probe.py` 看 CSQ/IMEI，再核对模块供电、天线、SIM、平台参数与设备在线状态；`journalctl --user -u dtu-uplink -n 20` 看串口是否已打开 |
+| NET LED 100 ms 快速闪烁 / CSQ=99 | **SIM 能读到但注册不上 4G**（银尔达官方定义）：① 4G 天线必须接在 4G/LTE 口并拧紧/扣紧（别接到 GNSS 口），靠窗或室外再试；② 用独立 DC 5~12 V 供电（≥10 W，推荐 12 V/1 A；USB-TTL/电脑 USB 口功率不足会注册失败）；③ SIM 是否激活/有流量/欠费/过期/机卡绑定，银尔达物联网卡把 ICCID 给销售查，定向卡需把 `dtu.yinerda.com` 加白名单；④ 换一张确认能上网的 4G 手机卡对比；⑤ 长按 Reload 7 秒恢复出厂（原参数会丢，需重新配平台） |
 | 串口有数据但云端没反应 | 核对模块 TX/RX 是否交叉、GND 是否共地、串口参数 115200 8N1、DTU 平台服务器 `8.219.255.21:9000` |
 | 串口有返回但乱码 | 波特率不一致，或 TX/RX 接反 |
 | 平台看不到设备 | IMEI 输错或未授权；分组产品型号与设备型号不一致 |
