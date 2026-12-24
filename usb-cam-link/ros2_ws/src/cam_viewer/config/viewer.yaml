@@ -81,3 +81,14 @@ cam_viewer:
     imu_dlpf: 3
     # 无硬件调试用：true 时用带零漂的仿真数据，网页照常看到姿态变化
     imu_mock: false
+
+    # ===== 红外测温（MLX90614，I2C1，与 MPU6050 共用总线）=====
+    # GY-906 等模块 4 脚：VCC->3V3(pin1)、GND->GND(pin6)、
+    # SDA->GPIO2(pin3)、SCL->GPIO3(pin5)，和 MPU6050 并联即可。
+    # 地址出厂固定 0x5A（十进制 90），与 0x68 不冲突，无需改线。
+    # 网页「传感器」页显示物体温度与环境温度；ir_enabled=false 关闭该功能。
+    ir_enabled: true
+    ir_bus: 1
+    ir_addr: 90            # 0x5A
+    ir_hz: 4.0             # 读取频率（Hz），MLX90614 内部刷新率有限，4Hz 足够
+    ir_mock: false         # 无硬件演示用；imu_mock 与 ir_mock 都开才是全仿真

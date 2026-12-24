@@ -10,7 +10,7 @@
 
 一台树莓派 5 接一颗免驱 USB 摄像头，局域网或公网任意设备打开浏览器就能看到实时画面；
 打开检测后，画面里的东西由 YOLOv8n 认出来，框、类别、置信度以矢量形式叠在 canvas 上；
-网页还可以切到 **IMU** 页，看 MPU6050 的姿态读数和一个随姿态旋转的**几何立方体 + 三轴坐标图**（X 红 / Y 绿 / Z 蓝）。
+网页还可以切到 **传感器** 页，看 MPU6050 的姿态读数和一个随姿态旋转的**几何立方体 + 三轴坐标图**（X 红 / Y 绿 / Z 蓝），以及 MLX90614 红外测温的物体温度 / 环境温度。
 预览、推理、IMU 是三条互不阻塞的链路——推理慢不会拖慢画面，视频卡不会拖慢姿态。
 不写内核模块：用内核自带的 `uvcvideo` 驱动 + 自己实现的 V4L2 采集层。
 
@@ -21,11 +21,12 @@
 - **推理可选 + 自动降级**：`model` 留空就是纯预览；权重缺失、ort/torch 异常时自动退化为纯预览，画面照常推。Pi 5 上 ONNX Runtime（imgsz=416）实测 95~110 ms/帧，约 9.5 fps，独立于 20 fps 画面流。
 - **检测缓存带时间戳**：帧头带 `dets` 与 `det_age_ms`，检测框异步更新、允许滞后一个推理周期，不再阻塞画面；`/health` 暴露 `infer_fps`、`det_age_ms`。
 - **IMU 独立高速通道**：MPU6050（I2C1，WHO_AM_I=0x68 已实测确认）由独立线程读取，开源库 [ahrs](https://github.com/Mayitzin/ahrs) 的 Mahony 四元数滤波消零漂，经 `/ws/imu` 以约 95~100 Hz 推送 JSON；不与图像帧绑定。
+- **MLX90614 红外测温**：与 MPU6050 共用 I2C1（0x5A 不冲突），同线程 4Hz 读物体/环境温度，并入 `/ws/imu` 同一份 JSON，在网页「传感器」页的红外温度卡显示；单独失败不影响姿态。
 - **三轴几何 IMU 图**：Canvas 2D 手写 3D 立方体 + 三根高亮粗箭头轴（X 红 / Y 绿 / Z 蓝，带箭头与标签），默认等轴测视角，静止时也能同时看到立方体三个面和全部三轴；随 roll/pitch/yaw 实时旋转，无 WebGL/three.js 依赖。
 - **黑白灰大字界面**：纯黑白灰配色（无蓝绿渐变/光晕）、Nunito 圆润粗体大字、全部说明改为悬浮提示、Google 开源 Material Web 组件（tabs / icon button / dialog / progress，本地打包 + 本地字体）；纯静态单文件 + 本地 vendor，离线可用。
 - **公网低带宽自适应**：局域网连接照旧 20 fps / 1280×720；公网经 frp 的连接自动切 `mode=low`（约 8 fps / 640px JPEG / ~0.5 Mbps），不再把云服务器带宽和隧道队列塞满，`/health` 不再被拖到几秒。
 - **工程鲁棒性**：JPEG SOI/EOI 坏帧校验、V4L2 热插拔重连与卡死检测、token + 7 天 Cookie 鉴权（`/health` 免令牌）、frp 公网穿透、`/snapshot.jpg?box=1` 服务端出图、人形跳变 webhook、`/api/controls` 网页调曝光/增益。
-- **可测**：`test_imu.py` + `test_viewer_helpers.py`（16 项 pytest）；`web_ui_smoke.js`（27 项前端按钮/协议/IMU 切换冒烟）；`ws_check.py` 协议校验；`web_ui_smoke.js` 不依赖浏览器。
+- **可测**：`test_imu.py` + `test_viewer_helpers.py`（25 项 pytest，含 MLX90614 红外测温）；`web_ui_smoke.js`（32 项前端按钮/协议/传感器切换冒烟）；`ws_check.py` 协议校验；`web_ui_smoke.js` 不依赖浏览器。
 
 ## 性能实测（树莓派 5）
 
@@ -204,6 +205,7 @@ usb-cam-link/
 │   └── cam_viewer/                    [Python / ament_python]
 │       ├── cam_viewer/viewer_node.py  订阅 + 预览线程 + 推理线程 + aiohttp（/ws、/ws/imu、/snapshot.jpg、/api/controls）
 │       ├── cam_viewer/imu.py          MPU6050 I2C 驱动 + ahrs Mahony/Madgwick 四元数滤波（缺依赖退回卡尔曼）+ 相对姿态 + mock
+│       ├── cam_viewer/mlx90614.py     MLX90614 红外测温 SMBus 驱动（物体/环境温度）+ mock
 │       ├── cam_viewer/web/index.html  前端单文件：黑白灰大字 UI + canvas 画面 + 立方体三轴几何
 │       ├── cam_viewer/web/vendor/     本地 vendor（material-web 2.5.0 打包 112KB + Nunito woff2，离线可用）
 │       ├── test/                      pytest：imu / jpeg_size / 控件名校验（不需要设备）
@@ -325,8 +327,15 @@ usb-cam-link/
 `ahrs`（可选，缺了退回内置卡尔曼）与 `/dev/i2c-1`（`i2c` 组权限）。启动后前约 2 秒静止校准陀螺零偏与重力基准，
 之后 `roll/pitch` 是相对校准姿态的增量（静止为 0°）。
 
-MPU6050 **自带片上温度传感器**（寄存器 `0x41/0x42`，`temp = raw/340 + 36.71`），网页「温度」显示的就是它；
-测的是芯片结温（自热后比环境高 1~3°C），只适合看传感器是否过热，**不能当环境/物体测温**。
+**红外测温：MLX90614**（GY-906 等 4 脚模块，地址 `0x5A`，参数 `ir_addr: 90`），与 MPU6050 **共用 I2C1**：
+`VCC→3V3(pin1)`、`GND→GND(pin6)`、`SDA→GPIO2(pin3)`、`SCL→GPIO3(pin5)`（SDA/SCL 直接并联，地址不冲突）。
+读温走 SMBus（100kHz）：寄存器 `0x06` 物体温度、`0x08` 环境温度，`°C = raw*0.02 - 273.15`。
+`ir_enabled: true` 时由同一 `ImuReader` 线程按 `ir_hz`（默认 4Hz）读取，并入 `/ws/imu` 同一份 JSON；
+红外初始化失败或中途掉线只在网页显示"不可用"并每 2 秒重试，**不影响姿态与视频**。`ir_mock: true` 可无硬件演示。
+
+MPU6050 **自带片上温度传感器**（寄存器 `0x41/0x42`，`temp = raw/340 + 36.71`），网页「芯片温度」显示的就是它；
+测的是芯片结温（自热后比环境高 1~3°C），只适合看传感器是否过热，**不能当环境/物体测温**；
+物体/环境温度看 MLX90614 的「红外温度」。
 
 ### 2. 数据流与解算
 
@@ -342,13 +351,14 @@ MPU6050 14B 原始数据 (ax,ay,az,temp,gx,gy,gz)
               │ 约 100Hz 更新 snapshot（带 seq）
               ▼
      /ws/imu JSON：valid, calibrating, still, t, roll, pitch, yaw,
-                   gx, gy, gz, ax, ay, az, temp, hz, mock, filter, error
+                   gx, gy, gz, ax, ay, az, temp, hz, mock, filter, error,
+                   ir_valid, ir_obj, ir_amb, ir_error（MLX90614，默认 4Hz 更新）
 ```
 
 IMU 与图像完全解耦：`ImuReader` 是独立线程，`/ws/imu` 是独立 WebSocket 路由，
-视频卡顿/切到 IMU 页关闭图像 WS 都不影响姿态流。网页切到 IMU 页时关闭 `/ws`（省带宽/CPU），
-切回摄像头再重连 `/ws`；`/health.imu` 免 token 可探活。硬件缺失或 I2C 失败时只在 IMU 页
-显示"IMU 不可用"，视频链路照常。
+视频卡顿/切到传感器页关闭图像 WS 都不影响姿态/红外流。网页切到传感器页时关闭 `/ws`（省带宽/CPU），
+切回摄像头再重连 `/ws`；`/health.imu` 免 token 可探活。MPU6050 硬件缺失或 I2C 失败时只在传感器页
+显示"传感器不可用"，视频链路照常；MLX90614 单独失败只显示红外不可用，姿态照常。
 
 网页端**不做插值/平滑**：后端 Mahony 四元数滤波已经把噪声滤过（静止 roll/pitch 噪声 <0.01°），
 100 Hz 数据在 rAF 下直接渲染；文字面板节流到约 20 Hz（3D 立方体仍每帧用最新数据），避免 100 Hz 写 DOM 拖慢主线程。
@@ -396,7 +406,7 @@ IMU 页不再画 PCB 元件建模，而是一个简洁的几何图形（Canvas 2
   原来那段"角度为相对校准姿态…"的说明已删掉，改成悬停在标题/角度行时显示。
 - **细节**：`prefers-reduced-motion` 关闭呼吸灯与过渡；保留键盘 focus-visible 大号焦点框；
   检测框改黑白灰阶；详情弹窗 `md-dialog` 黑灰配色 + `md-filled-button` 关闭；
-  原来的 Material 弹窗行为、全部 DOM ID 和 26 项 `web_ui_smoke.js` 断言保持不变。
+  原来的 Material 弹窗行为、全部 DOM ID 和 32 项 `web_ui_smoke.js` 断言保持不变。
 - **设计输入**：本地没有现成 UI skill，参考 Anthropic 官方 `frontend-design` skill 的方法
   （先定主题与 token 再写样式，避免模板化卡片堆叠）；组件与字体均来自 Google/开源社区并本地化，
   页面运行时不请求任何外部 CDN。
@@ -436,7 +446,7 @@ YOLO11n PyTorch CPU）。结论按 2026-12-23 仓库内容整理。
   高亮三轴箭头"（更直观、更轻）；并把页面改成黑白灰大字 + 悬浮提示 + Material Web 组件。
 - **公网带宽**：对方跑 640×480@20 fps 带宽压力小；我们保持局域网 1280×720@20 fps 清晰度，
   公网连接自动降为 8 fps / 640px / 0.5 Mbps 并保留 1 Mbps 隧道余量。
-- **文档与可测性**：补充 16 项 pytest + 26 项前端冒烟 + 实测前后对比表；命令与部署脚本
+- **文档与可测性**：补充 25 项 pytest + 32 项前端冒烟 + 实测前后对比表；命令与部署脚本
   全部保留，方便复现。
 
 ### 3. 仍需保留的差异/局限
@@ -863,6 +873,10 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | `imu_bus` / `imu_addr` | 1 / 104 | I2C 总线号与地址（104 = `0x68`；AD0 接 3V3 时为 105 = `0x69`） |
 | `imu_hz` | 100.0 | 采样/推送频率（**必须写成浮点**，YAML 里写 100 会被识别成整型导致参数类型报错） |
 | `imu_mock` | false | 无硬件演示：带零漂的仿真姿态，网页仍可看到三轴几何旋转 |
+| `ir_enabled` | true | 启用 MLX90614 红外测温（I2C1，与 MPU6050 共总线）；false = 不碰该器件 |
+| `ir_bus` / `ir_addr` | 1 / 90 | I2C 总线号与地址（90 = `0x5A`，模块出厂固定地址） |
+| `ir_hz` | 4.0 | 红外读取频率（必须浮点）；物体/环境温度随 `/ws/imu` 推送 |
+| `ir_mock` | false | 红外无硬件仿真（与 `imu_mock` 都开为全仿真） |
 
 `/ws` 查询参数（不改 yaml，按连接生效）：
 
@@ -872,12 +886,13 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 | `mode=low` | 公网页自动带上：8 fps、`maxw=640`、`q=58`；旧页面漏参数时来自回环（frp）的连接也按 low 处理 |
 | `fps` / `maxw` / `q` | 单独覆盖帧率上限 / 最大宽度（0 = 不缩放）/ JPEG 质量（25~90）；如 `?mode=low&fps=6&maxw=480&q=50` |
 
-> **网页顶部「摄像头 / IMU」切换**：IMU 页通过 `ws://<host>:8000/ws/imu` 接收约 100Hz 的
-> JSON 姿态（`roll/pitch/yaw`、`gx/gy/gz`、`ax/ay/az`、`temp`、`still`、`valid`、`calibrating`、`error`），
-> 左侧几何立方体 + X/Y/Z 三轴箭头 + 右侧数值同屏；和图像 WebSocket 同一套 `token`/Cookie 鉴权，
+> **网页顶部「摄像头 / 传感器」切换**：传感器页通过 `ws://<host>:8000/ws/imu` 接收约 100Hz 的
+> JSON 姿态（`roll/pitch/yaw`、`gx/gy/gz`、`ax/ay/az`、`temp`、`still`、`valid`、`calibrating`、`error`）
+> 以及 MLX90614 红外温度（`ir_valid`、`ir_obj` 物体温度、`ir_amb` 环境温度、`ir_error`，默认 4Hz 更新并入同一帧 JSON）；
+> 左侧几何立方体 + X/Y/Z 三轴箭头 + 右侧数值同屏，另有「红外温度」卡片；和图像 WebSocket 同一套 `token`/Cookie 鉴权，
 > `/health` 里的 `imu` 字段免令牌可探活。MPU6050 没接、I2C 没开或没装 `smbus2` 时只在网页
-> 提示"IMU 不可用"，视频链路不受影响；`roll/pitch` 是相对启动校准姿态的增量，`yaw`
-> 无磁力计仅陀螺积分近似。
+> 提示"传感器不可用"，视频链路不受影响；红外单独失败只显示"不可用"并自动重试，姿态读数照常。
+> `roll/pitch` 是相对启动校准姿态的增量，`yaw` 无磁力计仅陀螺积分近似。
 
 ## 十一、排障
 

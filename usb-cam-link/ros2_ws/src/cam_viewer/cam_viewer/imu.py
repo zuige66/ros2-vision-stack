@@ -1,14 +1,18 @@
-"""IMU（MPU6050，I2C）读取与姿态解算，给网页 IMU 视图供数。
+"""IMU（MPU6050，I2C）+ 红外测温（MLX90614，I2C），给网页「传感器」视图供数。
 
-采样和图像推流一样分工：独立线程里读传感器、解算，只把"最新姿态"放进
+采样和图像推流一样分工：独立线程里读传感器、解算，只把"最新状态"放进
 快照槽；WebSocket 端按 seq 变化取走。I2C 偶发失败不会拖住视频链路，
 `imu_enabled: false` 时整块逻辑完全不启动，行为和以前一模一样。
 
-硬件接线（树莓派 40pin 物理引脚，I2C1）：
-  VCC -> 3V3 (pin 1)     GND -> GND (pin 6)
-  SDA -> GPIO2 (pin 3)   SCL -> GPIO3 (pin 5)
-  AD0 -> GND 时地址 0x68（接 3V3 是 0x69）
+硬件接线（树莓派 40pin 物理引脚，I2C1，两个传感器共总线）：
+  MPU6050（姿态 0x68）：VCC -> 3V3 (pin 1)  GND -> GND (pin 6)
+                        SDA -> GPIO2 (pin 3) SCL -> GPIO3 (pin 5)
+                        AD0 -> GND 时地址 0x68（接 3V3 是 0x69）
+  MLX90614（红外测温 0x5A）：VCC -> 3V3 (pin 1)  GND -> GND (pin 6)
+                        SDA -> GPIO2 (pin 3)  SCL -> GPIO3 (pin 5)
+                        和 MPU6050 并联，地址不同不冲突。
 ubuntu 需在 i2c 组，且 /dev/i2c-1 存在（sudo raspi-config 开 I2C）。
+红外测温失败只影响 ir_* 字段（ir_error 给原因并自动重试），不影响姿态。
 
 滤波（默认四元数 AHRS，缺依赖自动退回内置卡尔曼）：
   默认用开源库 ahrs（https://github.com/Mayitzin/ahrs ，MIT）的 Mahony
@@ -26,6 +30,8 @@ ubuntu 需在 i2c 组，且 /dev/i2c-1 存在（sudo raspi-config 开 I2C）。
 import math
 import threading
 import time
+
+from .mlx90614 import MLX90614, MLX90614_DEFAULT_ADDR
 
 try:
     import numpy as np
@@ -391,6 +397,11 @@ def _blank_state(**over):
         'mock': False,
         'filter': '',
         'error': '',
+        # 红外测温（MLX90614）：ir_obj 物体温度 / ir_amb 环境温度（°C）
+        'ir_valid': False,
+        'ir_obj': 0.0,
+        'ir_amb': 0.0,
+        'ir_error': '',
     }
     st.update(over)
     return st
@@ -404,7 +415,9 @@ class ImuReader(threading.Thread):
     """
 
     def __init__(self, bus=1, addr=0x68, rate=100.0, mock=False,
-                 filter_kind='mahony', dlpf=3):
+                 filter_kind='mahony', dlpf=3,
+                 ir_enabled=True, ir_bus=1, ir_addr=MLX90614_DEFAULT_ADDR,
+                 ir_hz=4.0, ir_mock=False):
         super().__init__(name='imu-reader', daemon=True)
         self.bus = int(bus)
         self.addr = int(addr)
@@ -413,10 +426,26 @@ class ImuReader(threading.Thread):
         self.filter_kind = (filter_kind or 'mahony').lower()
         self.dlpf = int(dlpf)
 
+        # 红外测温（MLX90614）：和 MPU6050 共用 I2C1，独立重试/降级
+        self.ir_enabled = bool(ir_enabled)
+        self.ir_bus = int(ir_bus)
+        self.ir_addr = int(ir_addr)
+        self.ir_hz = max(0.2, float(ir_hz))
+        self.ir_mock = bool(ir_mock)
+        self._thermo = None
+        self._ir_next_t = 0.0
+        self._ir_retry_t = 0.0
+        self._ir_state = {
+            'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+            'ir_error': 'disabled' if not self.ir_enabled else '',
+        }
+
         self._lock = threading.Lock()
         self._stop_ev = threading.Event()
         self._seq = 0
-        self._state = _blank_state(mock=self.mock)
+        self._state = _blank_state(
+            mock=self.mock,
+            ir_error='disabled' if not self.ir_enabled else '')
         self.filter_name = 'kalman'
 
         self._sensor = None
@@ -439,6 +468,12 @@ class ImuReader(threading.Thread):
         self._stop_ev.set()
         if self._sensor is not None:
             self._sensor.close()
+        if self._thermo is not None:
+            try:
+                self._thermo.close()
+            except Exception:  # noqa: BLE001 - 停线程时关闭失败无所谓
+                pass
+            self._thermo = None
 
     def snapshot(self):
         """返回 (状态 dict 的浅拷贝, seq)。"""
@@ -482,7 +517,71 @@ class ImuReader(threading.Thread):
         self._publish(
             calibrating=False, valid=False, error='',
             mock=self.mock, filter=self.filter_name)
+        # 红外测温尝试打开：失败只记 ir_error，姿态链路照常
+        self._thermo = None
+        self._ir_next_t = 0.0
+        self._ir_retry_t = 0.0
+        self._ir_state = {
+            'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+            'ir_error': 'disabled' if not self.ir_enabled else '',
+        }
+        if self.ir_enabled:
+            self._try_open_ir()
+        self._publish(**self._ir_state)
         return bias
+
+    # ---------- 红外测温（MLX90614）----------
+
+    def _try_open_ir(self):
+        """尝试打开 MLX90614；失败不抛错，记录 ir_error 并等 2 秒再试。"""
+        try:
+            self._thermo = MLX90614(
+                bus=self.ir_bus, addr=self.ir_addr, mock=self.ir_mock)
+            self._ir_next_t = 0.0
+            self._ir_state = {
+                'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+                'ir_error': '',
+            }
+            return True
+        except Exception as exc:  # noqa: BLE001 - 红外缺失不能拖垮姿态
+            self._thermo = None
+            self._ir_next_t = 0.0
+            self._ir_retry_t = time.monotonic() + 2.0
+            self._ir_state = {
+                'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+                'ir_error': f'MLX90614 初始化失败：{exc}',
+            }
+            return False
+
+    def _poll_ir(self, now):
+        """按 ir_hz 读一次红外；失败关闭句柄，下轮按 2 秒退避重连。"""
+        if not self.ir_enabled:
+            return
+        if self._thermo is None:
+            if now < self._ir_retry_t or not self._try_open_ir():
+                return
+        if now < self._ir_next_t:
+            return
+        self._ir_next_t = now + 1.0 / self.ir_hz
+        try:
+            d = self._thermo.read()
+            self._ir_state = {
+                'ir_valid': True,
+                'ir_obj': round(float(d['obj']), 2),
+                'ir_amb': round(float(d['amb']), 2),
+                'ir_error': '',
+            }
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self._thermo.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._thermo = None
+            self._ir_retry_t = now + 2.0
+            self._ir_state = {
+                'ir_valid': False, 'ir_obj': 0.0, 'ir_amb': 0.0,
+                'ir_error': f'MLX90614 读取失败：{exc}',
+            }
 
     def _read_and_update(self):
         d = self._sensor.read()
@@ -531,6 +630,7 @@ class ImuReader(threading.Thread):
         else:
             hz = 0.0
 
+        self._poll_ir(now)
         self._publish(
             valid=True,
             calibrating=False,
@@ -548,6 +648,7 @@ class ImuReader(threading.Thread):
             hz=round(hz, 1),
             filter=self.filter_name,
             error='',
+            **self._ir_state,
         )
 
     def run(self):
@@ -570,6 +671,13 @@ class ImuReader(threading.Thread):
                 except Exception:  # noqa: BLE001
                     pass
                 self._sensor = None
+                if self._thermo is not None:
+                    try:
+                        self._thermo.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._thermo = None
+                self._ir_retry_t = 0.0
                 self._publish(valid=False, error=f'读取失败：{exc}')
                 self._stop_ev.wait(1.0)
                 continue

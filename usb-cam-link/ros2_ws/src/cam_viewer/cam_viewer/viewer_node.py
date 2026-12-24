@@ -213,6 +213,17 @@ class ViewerNode(Node):
         # 无硬件调试：true 时用带零漂的仿真数据，网页照常能看到姿态变化
         self.imu_mock = bool(
             self.declare_parameter('imu_mock', False).value)
+
+        # ===== 红外测温（MLX90614，I2C1，与 MPU6050 共用 SDA/SCL）=====
+        # 地址固定 0x5A（90），与 MPU6050 的 0x68 不冲突。失败只让红外
+        # 读数显示不可用并自动重试，不影响姿态和视频。
+        self.ir_enabled = bool(
+            self.declare_parameter('ir_enabled', True).value)
+        self.ir_bus = int(self.declare_parameter('ir_bus', 1).value)
+        self.ir_addr = int(self.declare_parameter('ir_addr', 90).value)
+        self.ir_hz = float(self.declare_parameter('ir_hz', 4.0).value)
+        self.ir_mock = bool(
+            self.declare_parameter('ir_mock', False).value)
         self.imu = None
 
         self._cond = threading.Condition()
@@ -557,23 +568,30 @@ class ViewerNode(Node):
     def start_imu(self):
         """启动 IMU 采集线程（可选）。失败不致命，视频照常。"""
         if not self.imu_enabled:
-            self.get_logger().info('IMU 未启用（imu_enabled=false）')
+            self.get_logger().info('传感器采集未启用（imu_enabled=false）')
             return
         try:
             from .imu import HAS_AHRS, ImuReader
             self.imu = ImuReader(
                 bus=self.imu_bus, addr=self.imu_addr,
                 rate=self.imu_hz, mock=self.imu_mock,
-                filter_kind=self.imu_filter, dlpf=self.imu_dlpf)
+                filter_kind=self.imu_filter, dlpf=self.imu_dlpf,
+                ir_enabled=self.ir_enabled, ir_bus=self.ir_bus,
+                ir_addr=self.ir_addr, ir_hz=self.ir_hz,
+                ir_mock=self.ir_mock)
             self.imu.start()
             note = ''
             if self.imu_filter in ('mahony', 'madgwick') and not HAS_AHRS:
                 note = '（未装 ahrs/numpy，已退回内置卡尔曼）'
+            ir_note = (
+                f'MLX90614 i2c-{self.ir_bus} 0x{self.ir_addr:02x} '
+                f'{self.ir_hz:g}Hz mock={self.ir_mock}'
+                if self.ir_enabled else '红外测温未启用')
             self.get_logger().info(
-                f'IMU 采集线程已启动：i2c-{self.imu_bus} '
+                f'传感器采集线程已启动：MPU6050 i2c-{self.imu_bus} '
                 f'0x{self.imu_addr:02x}，{self.imu_hz:.0f}Hz，'
-                f'滤波={self.imu_filter}{note}'
-                f'（mock={self.imu_mock}）')
+                f'滤波={self.imu_filter}{note}（mock={self.imu_mock}）；'
+                f'{ir_note}')
         except Exception as exc:  # noqa: BLE001 - IMU 是可选能力
             self.imu = None
             self.get_logger().warn(f'IMU 启动失败（视频不受影响）：{exc}')

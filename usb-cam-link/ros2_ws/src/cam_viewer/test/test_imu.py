@@ -12,6 +12,7 @@ from cam_viewer.imu import (
     G, HAS_AHRS, AhrsFilter, ImuReader, Kalman1D, MPU6050,
     gravity_basis, relative_tilt, wrap_180,
 )
+from cam_viewer.mlx90614 import MLX90614, raw_to_celsius
 
 
 def test_wrap_180_keeps_range():
@@ -71,14 +72,28 @@ def test_mpu6050_mock_calibration_and_read():
     assert d['temp'] == pytest.approx(36.71, abs=0.01)
 
 
+def test_mlx90614_raw_to_celsius():
+    # 25°C -> (25 + 273.15) / 0.02 = 14907.5 LSB
+    assert raw_to_celsius(14908) == pytest.approx(25.01, abs=0.02)
+    assert raw_to_celsius(10000) == pytest.approx(-73.15, abs=0.01)
+
+
+def test_mlx90614_mock_read_is_plausible():
+    s = MLX90614(mock=True)
+    d = s.read()
+    assert -20.0 < d['obj'] < 80.0
+    assert -20.0 < d['amb'] < 80.0
+    assert abs(d['obj'] - d['amb']) < 15.0
+
+
 def test_imu_reader_mock_streams_valid_frames():
-    r = ImuReader(rate=100.0, mock=True)
+    r = ImuReader(rate=100.0, mock=True, ir_mock=True)
     r.start()
     try:
         deadline = time.time() + 6.0
         while time.time() < deadline:
             st, seq = r.snapshot()
-            if st['valid'] and seq > 3:
+            if st['valid'] and st['ir_valid'] and seq > 3:
                 break
             time.sleep(0.05)
         st, seq = r.snapshot()
@@ -86,6 +101,9 @@ def test_imu_reader_mock_streams_valid_frames():
         assert st['error'] == ''
         assert st['hz'] > 20, st['hz']
         assert math.isfinite(st['roll']) and math.isfinite(st['pitch'])
+        # 红外测温随同一份 snapshot 推送，字段齐全
+        assert st['ir_valid'] and st['ir_error'] == '', st
+        assert 0.0 < st['ir_obj'] < 80.0 and 0.0 < st['ir_amb'] < 80.0
         time.sleep(0.3)
         _, seq2 = r.snapshot()
         assert seq2 > seq
@@ -93,6 +111,44 @@ def test_imu_reader_mock_streams_valid_frames():
         r.stop()
         r.join(timeout=3.0)
     assert not r.is_alive()
+
+
+def test_imu_reader_ir_disabled_keeps_imu_valid():
+    r = ImuReader(rate=100.0, mock=True, ir_enabled=False)
+    r.start()
+    try:
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            st, _ = r.snapshot()
+            if st['valid']:
+                break
+            time.sleep(0.05)
+        assert st['valid'], st
+        assert st['ir_error'] == 'disabled'
+        assert not st['ir_valid']
+    finally:
+        r.stop()
+        r.join(timeout=3.0)
+
+
+def test_imu_reader_ir_failure_does_not_break_imu():
+    # 故意给一个不存在的 I2C 总线：红外初始化失败，但姿态照常出流
+    r = ImuReader(rate=100.0, mock=True, ir_enabled=True, ir_mock=False,
+                  ir_bus=99)
+    r.start()
+    try:
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            st, _ = r.snapshot()
+            if st['valid'] and st['ir_error']:
+                break
+            time.sleep(0.05)
+        assert st['valid'], st
+        assert not st['ir_valid']
+        assert 'MLX90614' in st['ir_error'], st['ir_error']
+    finally:
+        r.stop()
+        r.join(timeout=3.0)
 
 
 @pytest.mark.skipif(not HAS_AHRS, reason='未安装 ahrs/numpy')
@@ -153,7 +209,7 @@ def test_ahrs_filter_accel_gating_ignores_linear_accel():
 
 @pytest.mark.skipif(not HAS_AHRS, reason='未安装 ahrs/numpy')
 def test_imu_reader_mock_uses_ahrs_filter():
-    r = ImuReader(rate=100.0, mock=True, filter_kind='mahony')
+    r = ImuReader(rate=100.0, mock=True, filter_kind='mahony', ir_mock=True)
     r.start()
     try:
         deadline = time.time() + 6.0

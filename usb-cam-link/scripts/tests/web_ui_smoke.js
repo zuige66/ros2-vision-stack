@@ -29,8 +29,9 @@ let toasts = [];
 function mkEl(id) {
   const el = {
     id, textContent: '', title: '', className: '', width: 1280, height: 720,
-    style: {}, _cls: new Set(), _ev: {}, hidden: false, open: false,
-    setAttribute() {},
+    style: {}, _cls: new Set(), _ev: {}, hidden: false, open: false, _attrs: {},
+    setAttribute(k, v) { el._attrs[k] = String(v); },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(el._attrs, k) ? el._attrs[k] : null; },
     show() { el.open = true; },
     close() { el.open = false; },
     toDataURL: (type) => 'data:' + (type || 'image/png') + ';base64,' + 'A'.repeat(160),
@@ -237,27 +238,49 @@ function check(name, cond, extra) {
   check('无桥接时录制被拦截并提示', /App/.test(toast.textContent), toast.textContent);
   check('录制按钮不进入录制态', !rec.classList.contains('rec'));
 
-  // 摄像头 / IMU 视图切换 + /ws/imu 数据刷新
+  // 摄像头 / 传感器视图切换 + /ws/imu 数据刷新
   const imuTab = getEl('tab-imu');
   imuTab.fire('click');
-  check('切到 IMU 视图后面板显示', getEl('imu-panel').hidden === false);
-  check('切到 IMU 后摄像头调参面板收起', !getEl('tune').classList.contains('show'));
+  check('切到传感器视图后面板显示', getEl('imu-panel').hidden === false);
+  check('切到传感器视图后摄像头调参面板收起', !getEl('tune').classList.contains('show'));
   getEl('tb-tune').fire('click');
-  check('IMU 视图下调参按钮不会再弹出面板', !getEl('tune').classList.contains('show'));
-  check('切到 IMU 后连接 /ws/imu', FakeWS.last.url.endsWith('/ws/imu'), FakeWS.last.url);
+  check('传感器视图下调参按钮不会再弹出面板', !getEl('tune').classList.contains('show'));
+  check('切到传感器视图后连接 /ws/imu', FakeWS.last.url.endsWith('/ws/imu'), FakeWS.last.url);
   FakeWS.last.onmessage({
     data: JSON.stringify({
       valid: true, calibrating: false, still: true, error: '',
       roll: 12.34, pitch: -5.6, yaw: 1.2,
       gx: 0.1, gy: 0.2, gz: 0.3, ax: 0.0, ay: 0.0, az: 9.8,
       temp: 36.7, hz: 99.5,
+      ir_valid: true, ir_obj: 26.43, ir_amb: 24.18, ir_error: '',
     }),
   });
   check('IMU roll 数值已更新', getEl('imu-roll').textContent === '12.3', getEl('imu-roll').textContent);
   check('IMU pitch 数值已更新', getEl('imu-pitch').textContent === '-5.60', getEl('imu-pitch').textContent);
   check('IMU 状态显示静止', getEl('imu-status').textContent === '静止', getEl('imu-status').textContent);
-  check('IMU 频率/温度已更新', getEl('imu-rate').textContent === '100' && getEl('imu-temp').textContent === '36.7',
+  check('IMU 频率/芯片温度已更新', getEl('imu-rate').textContent === '100' && getEl('imu-temp').textContent === '36.7',
     getEl('imu-rate').textContent + '/' + getEl('imu-temp').textContent);
+  check('红外温度已更新', getEl('ir-obj').textContent === '26.4' && getEl('ir-amb').textContent === '24.2',
+    getEl('ir-obj').textContent + '/' + getEl('ir-amb').textContent);
+  check('红外状态显示在线', getEl('ir-state').textContent === '在线', getEl('ir-state').textContent);
+  // 红外失败不影响姿态读数：显示不可用，提示里带原因
+  // （文字面板节流 50ms，等一拍再喂下一帧）
+  await new Promise((r) => setTimeout(r, 70));
+  FakeWS.last.onmessage({
+    data: JSON.stringify({
+      valid: true, calibrating: false, still: true, error: '',
+      roll: 12.34, pitch: -5.6, yaw: 1.2,
+      gx: 0.1, gy: 0.2, gz: 0.3, ax: 0.0, ay: 0.0, az: 9.8,
+      temp: 36.7, hz: 99.5,
+      ir_valid: false, ir_obj: 0.0, ir_amb: 0.0,
+      ir_error: 'MLX90614 初始化失败：Remote I/O error',
+    }),
+  });
+  check('红外不可用时姿态仍正常', getEl('imu-roll').textContent === '12.3', getEl('imu-roll').textContent);
+  check('红外不可用显示不可用并清空数值', getEl('ir-state').textContent === '不可用'
+    && getEl('ir-obj').textContent === '--', getEl('ir-state').textContent + '/' + getEl('ir-obj').textContent);
+  check('红外提示带出错误原因',
+    /MLX90614/.test(getEl('ir-card').getAttribute('data-tip') || ''));
 
   // 回到摄像头视图：IMU 面板收起，重新连接 /ws
   getEl('tab-camera').fire('click');
