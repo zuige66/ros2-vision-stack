@@ -540,20 +540,20 @@
     background: #0b0b0b;
   }
   .imu-side {
-    flex: 0 0 370px;
+    flex: 0 0 392px;
     min-height: 0;
     max-height: 100%;
     overflow: auto;
     display: flex;
     flex-direction: column;
+    gap: 14px;
   }
   .imu-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
-    padding-bottom: 18px;
-    border-bottom: 1px solid var(--line-strong);
+    padding: 0 2px 2px;
   }
   .imu-title { font-size: 28px; font-weight: 800; letter-spacing: .01em; }
   .imu-state {
@@ -568,25 +568,58 @@
   }
   #imu-status.bad { color: var(--muted); }
 
-  .imu-angles { display: flex; flex-direction: column; }
+  /* ---- 传感器页两张卡片：姿态 / 红外温度 ---- */
+  .sensor-card {
+    padding: 18px 20px;
+    border: 1px solid var(--line-strong);
+    border-radius: 22px;
+    background: var(--panel);
+    font-variant-numeric: tabular-nums;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .card-title {
+    font-size: 19px;
+    font-weight: 800;
+    color: var(--text);
+    letter-spacing: .01em;
+  }
+  .card-tag {
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg);
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--muted);
+    letter-spacing: .01em;
+    white-space: nowrap;
+  }
+
+  .imu-angles { display: flex; flex-direction: column; margin-top: 8px; }
   .imu-angle {
     display: grid;
     grid-template-columns: 1fr auto auto;
     align-items: baseline;
     gap: 8px;
-    padding: 18px 0;
+    padding: 12px 0;
     border-bottom: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
   }
+  .imu-angle:last-child { border-bottom: 0; }
   .imu-angle span {
-    font-size: 19px;
+    font-size: 17px;
     font-weight: 800;
     color: var(--muted);
     letter-spacing: .01em;
   }
   .imu-angle b {
     font-family: var(--sans);
-    font-size: 50px;
+    font-size: 44px;
     line-height: 1;
     font-weight: 800;
     letter-spacing: -.01em;
@@ -594,47 +627,39 @@
   }
   .imu-angle i {
     font-style: normal;
-    font-size: 22px;
+    font-size: 20px;
     font-weight: 700;
     color: var(--muted);
   }
   /* ---- 红外测温卡（MLX90614） ---- */
-  .ir-card {
-    margin-top: 18px;
-    padding: 16px 18px 14px;
-    border: 1px solid var(--line-strong);
-    border-radius: 20px;
-    background: var(--panel);
-    font-variant-numeric: tabular-nums;
-  }
-  .ir-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .ir-label {
-    font-size: 18px;
-    font-weight: 800;
-    color: var(--muted);
-    letter-spacing: .01em;
-  }
   .ir-tag {
-    padding: 5px 14px;
+    padding: 4px 12px;
     border: 1px solid var(--line-strong);
     border-radius: 999px;
-    font-size: 15px;
+    background: var(--bg);
+    font-size: 14px;
     font-weight: 800;
     color: var(--text);
     white-space: nowrap;
   }
   .ir-tag.bad { color: var(--muted); }
-  .ir-main {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    margin-top: 4px;
+  .temp-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 16px;
+    margin-top: 10px;
   }
+  .temp-block { min-width: 0; }
+  .temp-label {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--muted);
+  }
+  .temp-amb { padding-left: 16px; border-left: 1px solid var(--line); }
+  .ir-main { display: flex; align-items: baseline; gap: 6px; }
   .ir-main b {
     font-family: var(--sans);
     font-size: 54px;
@@ -645,47 +670,61 @@
   }
   .ir-main i {
     font-style: normal;
-    font-size: 22px;
+    font-size: 20px;
     font-weight: 700;
     color: var(--muted);
   }
-  .ir-sub {
+  .ir-amb { display: flex; align-items: baseline; gap: 6px; padding-bottom: 4px; }
+  .ir-amb b {
+    font-family: var(--sans);
+    font-size: 36px;
+    line-height: 1.05;
+    font-weight: 800;
+    color: var(--text);
+    letter-spacing: -.01em;
+  }
+  .ir-amb i {
+    font-style: normal;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .imu-meta {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 14px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .meta-cell {
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    margin-top: 2px;
-    font-size: 17px;
-    font-weight: 700;
-    color: var(--muted);
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--bg);
+    white-space: nowrap;
   }
-  .ir-sub b { font-size: 20px; font-weight: 800; color: var(--text); }
-  .ir-sub i { font-style: normal; font-size: 15px; color: var(--faint); }
-  .imu-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 30px;
-    padding: 18px 0;
-    border-bottom: 1px solid var(--line);
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .imu-meta b { font-size: 21px; font-weight: 800; color: var(--text); }
+  .meta-val { display: inline-flex; align-items: baseline; gap: 3px; }
+  .imu-meta b { font-size: 18px; font-weight: 800; color: var(--text); }
   .imu-acc {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 18px 0;
-    border-bottom: 1px solid var(--line);
-    font-size: 17px;
+    gap: 10px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 16px;
     font-variant-numeric: tabular-nums;
   }
   .acc-row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
   .acc-label { font-weight: 700; color: var(--muted); white-space: nowrap; }
   .acc-label em { font-style: normal; font-size: 14px; color: var(--faint); margin-left: 3px; }
-  .acc-val { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
-  .acc-val b { font-size: 19px; font-weight: 800; color: var(--text); }
+  .acc-val { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+  .acc-val b { font-size: 18px; font-weight: 800; color: var(--text); }
   .acc-val i { font-style: normal; color: var(--faint); font-weight: 600; }
 
   @media (max-width: 900px) {
@@ -714,11 +753,21 @@
     }
     .imu-visual { flex: 0 0 auto; width: 100%; height: auto; max-height: none; }
     #imu-canvas { width: 100%; height: min(38vh, 360px); max-height: none; aspect-ratio: auto; }
-    .imu-side { flex: 0 0 auto; width: 100%; max-width: 560px; max-height: none; overflow: visible; }
+    .imu-side {
+      flex: 0 0 auto;
+      width: 100%;
+      max-width: 560px;
+      max-height: none;
+      overflow: visible;
+      gap: 12px;
+    }
     .imu-title { font-size: 24px; }
-    .imu-angle { padding: 14px 0; }
+    .sensor-card { padding: 16px 18px; border-radius: 20px; }
+    .card-title { font-size: 18px; }
+    .imu-angle { padding: 12px 0; }
     .imu-angle b { font-size: 40px; }
-    .ir-main b { font-size: 46px; }
+    .ir-main b { font-size: 48px; }
+    .ir-amb b { font-size: 32px; }
     .toolbar { bottom: 14px; }
     md-filled-tonal-icon-button.tool {
       --md-filled-tonal-icon-button-container-width: 48px;
@@ -817,27 +866,43 @@
             <div class="imu-title" data-tip="MPU-6050 姿态（GY-521 · I²C1 · 0x68）+ MLX90614 红外测温（I²C1 · 0x5A），共用 SDA/SCL" tabindex="0">传感器</div>
             <div class="imu-state"><b id="imu-status">未连接</b></div>
           </div>
-          <div class="imu-angles">
-            <div class="imu-angle" data-tip="绕 Z 轴的横滚角（相对校准姿态）" tabindex="0"><span>Roll</span><b id="imu-roll">--</b><i>°</i></div>
-            <div class="imu-angle" data-tip="绕 X 轴的俯仰角（相对校准姿态）" tabindex="0"><span>Pitch</span><b id="imu-pitch">--</b><i>°</i></div>
-            <div class="imu-angle" data-tip="无磁力计，Yaw 由陀螺积分近似" tabindex="0"><span>Yaw</span><b id="imu-yaw">--</b><i>°</i></div>
-          </div>
-          <div class="ir-card" id="ir-card" data-tip="MLX90614 非接触红外测温：大字为物体温度，下方为传感器环境温度；与 MPU-6050 共用 I²C1 总线（0x5A）" tabindex="0">
-            <div class="ir-top">
-              <span class="ir-label">红外温度</span>
+
+          <section class="sensor-card" id="motion-card" aria-label="姿态">
+            <div class="card-head">
+              <span class="card-title">姿态</span>
+              <span class="card-tag">MPU-6050</span>
+            </div>
+            <div class="imu-angles">
+              <div class="imu-angle" data-tip="绕 Z 轴的横滚角（相对校准姿态）" tabindex="0"><span>Roll</span><b id="imu-roll">--</b><i>°</i></div>
+              <div class="imu-angle" data-tip="绕 X 轴的俯仰角（相对校准姿态）" tabindex="0"><span>Pitch</span><b id="imu-pitch">--</b><i>°</i></div>
+              <div class="imu-angle" data-tip="无磁力计，Yaw 由陀螺积分近似" tabindex="0"><span>Yaw</span><b id="imu-yaw">--</b><i>°</i></div>
+            </div>
+            <div class="imu-acc">
+              <div class="acc-row" data-tip="三轴角速度 X / Y / Z" tabindex="0"><span class="acc-label">角速度 <em>°/s</em></span><span class="acc-val"><b id="imu-gx">--</b><i>/</i><b id="imu-gy">--</b><i>/</i><b id="imu-gz">--</b></span></div>
+              <div class="acc-row" data-tip="三轴加速度 X / Y / Z" tabindex="0"><span class="acc-label">加速度 <em>m/s²</em></span><span class="acc-val"><b id="imu-ax">--</b><i>/</i><b id="imu-ay">--</b><i>/</i><b id="imu-az">--</b></span></div>
+            </div>
+            <div class="imu-meta">
+              <span class="meta-cell" data-tip="MPU-6050 采样与推送频率" tabindex="0">采样 <span class="meta-val"><b id="imu-rate">--</b> Hz</span></span>
+              <span class="meta-cell" data-tip="MPU-6050 芯片温度（不是环境/物体温度；红外温度看下方卡片）" tabindex="0">芯片温度 <span class="meta-val"><b id="imu-temp">--</b> °C</span></span>
+            </div>
+          </section>
+
+          <section class="sensor-card" id="ir-card" data-tip="MLX90614 非接触红外测温：左侧大字为物体温度，右侧为环境温度；与 MPU-6050 共用 I²C1 总线（0x5A）" tabindex="0" aria-label="红外温度">
+            <div class="card-head">
+              <span class="card-title">红外温度</span>
               <span class="ir-tag" id="ir-state">未连接</span>
             </div>
-            <div class="ir-main"><b id="ir-obj">--</b><i>°C</i></div>
-            <div class="ir-sub"><span>环境</span><b id="ir-amb">--</b><i>°C</i></div>
-          </div>
-          <div class="imu-meta">
-            <span data-tip="MPU-6050 采样与推送频率" tabindex="0">采样 <b id="imu-rate">--</b> Hz</span>
-            <span data-tip="MPU-6050 芯片温度（不是环境/物体温度；物体温度看上方红外）" tabindex="0">芯片温度 <b id="imu-temp">--</b> °C</span>
-          </div>
-          <div class="imu-acc">
-            <div class="acc-row" data-tip="三轴角速度 X / Y / Z" tabindex="0"><span class="acc-label">角速度 <em>°/s</em></span><span class="acc-val"><b id="imu-gx">--</b><i>/</i><b id="imu-gy">--</b><i>/</i><b id="imu-gz">--</b></span></div>
-            <div class="acc-row" data-tip="三轴加速度 X / Y / Z" tabindex="0"><span class="acc-label">加速度 <em>m/s²</em></span><span class="acc-val"><b id="imu-ax">--</b><i>/</i><b id="imu-ay">--</b><i>/</i><b id="imu-az">--</b></span></div>
-          </div>
+            <div class="temp-grid">
+              <div class="temp-block">
+                <span class="temp-label">物体</span>
+                <div class="ir-main"><b id="ir-obj">--</b><i>°C</i></div>
+              </div>
+              <div class="temp-block temp-amb">
+                <span class="temp-label">环境</span>
+                <div class="ir-amb"><b id="ir-amb">--</b><i>°C</i></div>
+              </div>
+            </div>
+          </section>
         </aside>
       </div>
     </section>
@@ -1611,7 +1676,7 @@
     irObj: document.getElementById('ir-obj'),
     irAmb: document.getElementById('ir-amb'),
   };
-  const IR_TIP_BASE = 'MLX90614 非接触红外测温：大字为物体温度，下方为传感器环境温度；与 MPU-6050 共用 I²C1 总线（0x5A）';
+  const IR_TIP_BASE = 'MLX90614 非接触红外测温：左侧大字为物体温度，右侧为环境温度；与 MPU-6050 共用 I²C1 总线（0x5A）';
   let irTip = '';
 
   let imuWs = null;

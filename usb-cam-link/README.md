@@ -26,7 +26,7 @@
 - **黑白灰大字界面**：纯黑白灰配色（无蓝绿渐变/光晕）、Nunito 圆润粗体大字、全部说明改为悬浮提示、Google 开源 Material Web 组件（tabs / icon button / dialog / progress，本地打包 + 本地字体）；纯静态单文件 + 本地 vendor，离线可用。
 - **公网低带宽自适应**：局域网连接照旧 20 fps / 1280×720；公网经 frp 的连接自动切 `mode=low`（约 8 fps / 640px JPEG / ~0.5 Mbps），不再把云服务器带宽和隧道队列塞满，`/health` 不再被拖到几秒。
 - **工程鲁棒性**：JPEG SOI/EOI 坏帧校验、V4L2 热插拔重连与卡死检测、token + 7 天 Cookie 鉴权（`/health` 免令牌）、frp 公网穿透、`/snapshot.jpg?box=1` 服务端出图、人形跳变 webhook、`/api/controls` 网页调曝光/增益。
-- **可测**：`test_imu.py` + `test_viewer_helpers.py`（25 项 pytest，含 MLX90614 红外测温）；`web_ui_smoke.js`（32 项前端按钮/协议/传感器切换冒烟）；`ws_check.py` 协议校验；`web_ui_smoke.js` 不依赖浏览器。
+- **可测**：`test_imu.py` + `test_viewer_helpers.py`（28 项 pytest，含 MLX90614 红外测温与 fd 泄漏回归）；`web_ui_smoke.js`（32 项前端按钮/协议/传感器切换冒烟）；`ws_check.py` 协议校验；`web_ui_smoke.js` 不依赖浏览器。
 
 ## 性能实测（树莓派 5）
 
@@ -891,7 +891,8 @@ Pi 5 + 24.04(Jazzy) 都能直接用。
 > **网页顶部「摄像头 / 传感器」切换**：传感器页通过 `ws://<host>:8000/ws/imu` 接收约 100Hz 的
 > JSON 姿态（`roll/pitch/yaw`、`gx/gy/gz`、`ax/ay/az`、`temp`、`still`、`valid`、`calibrating`、`error`）
 > 以及 MLX90614 红外温度（`ir_valid`、`ir_obj` 物体温度、`ir_amb` 环境温度、`ir_error`，默认 4Hz 更新并入同一帧 JSON）；
-> 左侧几何立方体 + X/Y/Z 三轴箭头 + 右侧数值同屏，另有「红外温度」卡片；和图像 WebSocket 同一套 `token`/Cookie 鉴权，
+> 左侧几何立方体 + X/Y/Z 三轴箭头 + 右侧上下两张卡（上「姿态」MPU-6050：Roll/Pitch/Yaw、角速度/加速度、
+> 采样与芯片温度；下「红外温度」MLX90614：物体温度大字 + 环境温度）；和图像 WebSocket 同一套 `token`/Cookie 鉴权，
 > `/health` 里的 `imu` 字段免令牌可探活。MPU6050 没接、I2C 没开或没装 `smbus2` 时只在网页
 > 提示"传感器不可用"，视频链路不受影响；红外单独失败只显示"不可用"并自动重试，姿态读数照常。
 > `roll/pitch` 是相对启动校准姿态的增量，`yaw` 无磁力计仅陀螺积分近似。
